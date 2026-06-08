@@ -8,3 +8,4 @@ resources/FocusCatHelper
 .DS_Store
 identifier.sqlite
 tsconfig.main.tsbuildinfo
+package-lock.json

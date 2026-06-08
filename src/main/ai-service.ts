@@ -25,7 +25,7 @@ export async function validateApiKey(apiKey: string): Promise<boolean> {
   try {
     const client = createClient(apiKey);
     await client.chat.completions.create({
-      model: 'qwen-turbo',
+      model: 'qwen3.7-plus',
       messages: [{ role: 'user', content: '你好' }],
       max_tokens: 10,
     });
@@ -87,7 +87,7 @@ export async function generateDailyReport(input: DayAnalysisInput): Promise<Dail
     const prompt = buildDailyReportPrompt(input);
 
     const response = await client.chat.completions.create({
-      model: 'qwen-plus',
+      model: 'qwen3.7-plus',
       messages: [
         {
           role: 'system',
@@ -97,7 +97,8 @@ export async function generateDailyReport(input: DayAnalysisInput): Promise<Dail
       ],
       max_tokens: 2000,
       temperature: 0.7,
-    });
+      extra_body: { enable_thinking: false },
+    } as any);
 
     const content = response.choices[0]?.message?.content || '';
     return parseAiReportResponse(content, input);

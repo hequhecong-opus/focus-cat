@@ -266,14 +266,15 @@ export class CatAdvisor extends EventEmitter {
     const contextPrompt = this.buildContextPrompt();
 
     const response = await client.chat.completions.create({
-      model: 'qwen-turbo',
+      model: 'qwen3.7-plus',
       messages: [
         { role: 'system', content: ADVISOR_SYSTEM_PROMPT },
         { role: 'user', content: contextPrompt },
       ],
       max_tokens: 300,
       temperature: 0.7,
-    });
+      extra_body: { enable_thinking: false },
+    } as any);
 
     const content = response.choices[0]?.message?.content || '';
     return this.parseLlmDecision(content);
@@ -351,8 +352,13 @@ export class CatAdvisor extends EventEmitter {
 
   private parseLlmDecision(content: string): LlmDecision | null {
     try {
-      const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/) || content.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) return null;
+      // qwen3 系列会输出 <think>...</think> 思考过程，需要先去掉
+      const cleaned = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+      const jsonMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/) || cleaned.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        console.warn('[CatAdvisor] No JSON found in LLM response:', content.slice(0, 200));
+        return null;
+      }
       const jsonStr = jsonMatch[1] || jsonMatch[0];
       const parsed = JSON.parse(jsonStr.trim());
 
@@ -364,7 +370,8 @@ export class CatAdvisor extends EventEmitter {
         message: parsed.message || '',
         emoji: parsed.emoji || '🐱',
       };
-    } catch {
+    } catch (error) {
+      console.warn('[CatAdvisor] Failed to parse LLM decision:', error, content.slice(0, 200));
       return null;
     }
   }

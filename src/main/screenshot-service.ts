@@ -119,6 +119,7 @@ export class ScreenshotService extends EventEmitter {
 
     const response = await client.chat.completions.create({
       model: 'qwen3.7-plus',
+      extra_body: { enable_thinking: false },
       messages: [
         {
           role: 'system',
@@ -178,7 +179,7 @@ export class ScreenshotService extends EventEmitter {
       ],
       max_tokens: 800,
       temperature: 0.3,
-    });
+    } as any);
 
     const content = response.choices[0]?.message?.content || '';
     return this.parseVlmResponse(content);

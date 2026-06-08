@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>去 AI 味视觉设计指南</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Helvetica Neue", "PingFang SC", sans-serif;
+    color: #1d1d1f; background: #fff;
+    line-height: 1.85; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 800px; margin: 0 auto; padding: 64px 28px 100px; }
+
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; margin-bottom: 4px; }
+  .lead { color: #86868b; font-size: 14px; margin-bottom: 56px; }
+  h2 { font-size: 18px; font-weight: 600; margin: 52px 0 14px; padding-bottom: 6px; border-bottom: 1px solid #d2d2d7; }
+  h3 { font-size: 15px; font-weight: 600; margin: 28px 0 8px; }
+  p { font-size: 14px; color: #424245; margin: 6px 0; }
+  strong { color: #1d1d1f; }
+  ul, ol { margin: 8px 0 8px 20px; font-size: 14px; color: #424245; }
+  li { margin: 5px 0; }
+  code {
+    font-family: "SF Mono", Menlo, monospace; font-size: 12px;
+    background: #f5f5f7; padding: 2px 6px; border-radius: 3px;
+  }
+  hr { border: none; border-top: 1px solid #e8e8ed; margin: 48px 0; }
+
+  /* 对比容器 */
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0 24px; }
+  @media (max-width: 600px) { .compare { grid-template-columns: 1fr; } }
+  .bad, .good {
+    border-radius: 8px; padding: 20px; font-size: 13px; line-height: 1.7;
+  }
+  .bad { background: #fef2f2; border: 1px solid #fecaca; }
+  .good { background: #f0fdf4; border: 1px solid #bbf7d0; }
+  .bad-label, .good-label {
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.5px; margin-bottom: 8px;
+  }
+  .bad-label { color: #b91c1c; }
+  .good-label { color: #15803d; }
+
+  /* 色板 */
+  .palette { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 20px; }
+  .swatch {
+    width: 64px; height: 64px; border-radius: 8px; display: flex;
+    align-items: flex-end; justify-content: center; padding-bottom: 4px;
+    font-size: 10px; font-weight: 500; border: 1px solid rgba(0,0,0,0.06);
+  }
+
+  /* 规则卡片 */
+  .rule {
+    border: 1px solid #e8e8ed; border-radius: 8px; padding: 16px 18px;
+    margin: 12px 0;
+  }
+  .rule-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  .rule p { font-size: 13px; }
+
+  .footer { text-align: center; color: #a1a1a6; font-size: 11px; margin-top: 72px; }
+
+  /* SVG 示例容器 */
+  .demo-box {
+    border: 1px solid #e8e8ed; border-radius: 8px; padding: 24px;
+    margin: 14px 0 20px; background: #fafafa; overflow-x: auto;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>去 AI 味视觉设计指南</h1>
+<p class="lead">写给用 AI 工具生成网页的开发者——怎么让页面看起来不像 AI 做的。</p>
+
+<!-- ============================== -->
+<h2>AI 味到底是什么</h2>
+<p>所谓"AI 味"，就是用 Claude / ChatGPT / V0 等工具生成网页时，出来的页面千篇一律的那种感觉。不是丑，是<strong>太像了</strong>——你打开十个 AI 生的页面，恍惚觉得是同一个人做的。</p>
+
+<h3>典型症状</h3>
+<ul>
+  <li><strong>蓝紫渐变色</strong>——AI 训练数据中 Tailwind 默认紫色出现频率最高，所以 AI 觉得"现代 = 紫色渐变"</li>
+  <li><strong>渐变色文字</strong>——<code>background-clip: text</code> 的渐变标题，几乎是 AI 页面的身份证</li>
+  <li><strong>深色背景 + 霓虹色</strong>——黑底配亮紫、亮绿、亮蓝，像赛博朋克主题的廉价版</li>
+  <li><strong>三卡片并排</strong>——大标题下面永远是三个圆角卡片等宽并排</li>
+  <li><strong>Emoji 满天飞</strong>——每个标题前面都要放个 emoji 图标</li>
+  <li><strong>措辞空洞</strong>——"革命性的"、"无缝的"、"赋能"，一堆不说人话的词</li>
+  <li><strong>圆角过大</strong>——所有元素都是大圆角，看起来像果冻</li>
+  <li><strong>间距均匀</strong>——所有留白都一模一样，缺乏节奏感</li>
+</ul>
+
+<h3>根本原因</h3>
+<p>AI 生成代码时追求"最安全的中间值"。它从海量训练数据中学到：紫色渐变最常见、三列卡片最普遍、emoji 标题使用率最高。所以不管你让它做什么，它都倾向于滑向那个统计意义上的"平均设计"。</p>
+<p><strong>去 AI 味的本质</strong>，就是打破这个平均值——给出足够明确的约束，逼 AI 离开它的舒适区。</p>
+
+<hr>
+
+<!-- ============================== -->
+<h2>一、配色：拒绝紫色渐变</h2>
+
+<h3>原则</h3>
+<ul>
+  <li><strong>主色不超过 2 个</strong>，其余全用灰色系做层次</li>
+  <li><strong>白底 / 浅灰底</strong>优先，不要默认用深色主题</li>
+  <li><strong>禁止渐变色文字</strong>，标题用纯色就好</li>
+  <li><strong>禁止蓝紫渐变</strong>，这是 AI 味最重的一个特征</li>
+  <li>如果确实需要深色主题，用接近纯黑的深灰（<code>#111</code>），别用深蓝深紫</li>
+</ul>
+
+<div class="compare">
+  <div class="bad">
+    <div class="bad-label">AI 味配色</div>
+    <div class="palette">
+      <div class="swatch" style="background: linear-gradient(135deg, #7c5cfc, #34d399); color: #fff;">渐变</div>
+      <div class="swatch" style="background: #0f0f1a; color: #a78bfa;">#0f0f1a</div>
+      <div class="swatch" style="background: #7c5cfc; color: #fff;">#7c5cfc</div>
+      <div class="swatch" style="background: #34d399; color: #fff;">#34d399</div>
+      <div class="swatch" style="background: #fb923c; color: #fff;">#fb923c</div>
+    </div>
+    <p>深色背景 + 蓝紫/绿/橙霓虹色，5 个以上亮色，视觉刺激过强。</p>
+  </div>
+  <div class="good">
+    <div class="good-label">克制配色</div>
+    <div class="palette">
+      <div class="swatch" style="background: #ffffff; color: #86868b; border-color: #d2d2d7;">#ffffff</div>
+      <div class="swatch" style="background: #f5f5f7; color: #86868b;">#f5f5f7</div>
+      <div class="swatch" style="background: #1d1d1f; color: #fff;">#1d1d1f</div>
+      <div class="swatch" style="background: #424245; color: #fff;">#424245</div>
+      <div class="swatch" style="background: #0066cc; color: #fff;">#0066cc</div>
+    </div>
+    <p>白底 + 灰色层次 + 一个蓝色强调色。信息量靠排版传达，不靠颜色轰炸。</p>
+  </div>
+</div>
+
+<h3>推荐的灰色体系</h3>
+<p>参考 Apple HIG 的灰色阶梯，用于正文、次要文字、边框、背景：</p>
+<div class="palette">
+  <div class="swatch" style="background: #1d1d1f; color: #fff;">标题</div>
+  <div class="swatch" style="background: #424245; color: #fff;">正文</div>
+  <div class="swatch" style="background: #6e6e73; color: #fff;">次要</div>
+  <div class="swatch" style="background: #86868b; color: #fff;">辅助</div>
+  <div class="swatch" style="background: #a1a1a6; color: #fff;">弱化</div>
+  <div class="swatch" style="background: #d2d2d7; color: #424245;">边框</div>
+  <div class="swatch" style="background: #e8e8ed; color: #424245;">分割</div>
+  <div class="swatch" style="background: #f5f5f7; color: #424245;">背景</div>
+</div>
+
+<hr>
+
+<!-- ============================== -->
+<h2>二、排版：打破三列对称</h2>
+
+<h3>原则</h3>
+<ul>
+  <li><strong>不要默认三列卡片</strong>——这是 AI 味最明显的布局特征</li>
+  <li><strong>内容宽度控制在 700-900px</strong>，不要撑满屏幕</li>
+  <li><strong>留白要有节奏</strong>——章节间距 &gt; 段落间距 &gt; 行间距，不要全部一样</li>
+  <li><strong>标题层级要清晰</strong>——h1、h2、h3 之间的字号差距要够</li>
+  <li><strong>正文 14-15px</strong>，行高 1.7-1.9</li>
+</ul>
+
+<div class="compare">
+  <div class="bad">
+    <div class="bad-label">AI 味布局</div>
+    <p>所有内容都是：</p>
+    <p>居中大标题 → 渐变色副标题 → 三个等宽卡片 → 又一个大标题 → 又三个卡片 → 循环</p>
+    <p>间距全部 24px，没有节奏变化。</p>
+  </div>
+  <div class="good">
+    <div class="good-label">有节奏的布局</div>
+    <p>章节间距 48-56px，段落间距 8-12px。</p>
+    <p>卡片用 2 列或不等宽混排。重要内容用全宽大块，次要内容用紧凑列表。</p>
+    <p>标题左对齐，不居中。</p>
+  </div>
+</div>
+
+<h3>间距参考值</h3>
+<table style="width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0;">
+  <tr style="background: #f5f5f7;"><th style="padding: 8px; text-align: left; border-bottom: 1px solid #e8e8ed;">位置</th><th style="padding: 8px; text-align: left; border-bottom: 1px solid #e8e8ed;">间距</th></tr>
+  <tr><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">页面上边距</td><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">60-80px</td></tr>
+  <tr><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">h2 上方</td><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">48-56px</td></tr>
+  <tr><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">h3 上方</td><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">28-32px</td></tr>
+  <tr><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">段落间</td><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">8-12px</td></tr>
+  <tr><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">列表项间</td><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">4-6px</td></tr>
+  <tr><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">卡片内边距</td><td style="padding: 8px; border-bottom: 1px solid #e8e8ed;">14-20px</td></tr>
+</table>
+
+<hr>
+
+<!-- ============================== -->
+<h2>三、字体：别只会 Inter</h2>
+
+<h3>原则</h3>
+<ul>
+  <li>中文页面优先 <code>-apple-system, "PingFang SC", "Helvetica Neue"</code></li>
+  <li>英文页面可以用系统字体栈，不需要额外加载 Google Fonts</li>
+  <li>标题和正文用同一字族，靠字重区分层级</li>
+  <li>代码块用 <code>SF Mono</code> 或 <code>Menlo</code></li>
+  <li><strong>不要在标题上用 letter-spacing: 0.1em 那种宽间距</strong>，中文标题加宽间距很不自然</li>
+</ul>
+
+<div class="compare">
+  <div class="bad">
+    <div class="bad-label">AI 味字体</div>
+    <p>标题用 Inter Bold 32px，正文 Inter Regular 16px，全站只有一种字体，标题 letter-spacing: 0.05em。代码块也用 Inter。</p>
+  </div>
+  <div class="good">
+    <div class="good-label">自然的字体</div>
+    <p>系统字体栈（苹方 / SF Pro），标题 font-weight: 700 24-28px，正文 400 14px。代码块 SF Mono 12.5px，有浅灰背景区分。</p>
+  </div>
+</div>
+
+<hr>
+
+<!-- ============================== -->
+<h2>四、装饰：少就是多</h2>
+
+<h3>原则</h3>
+<ul>
+  <li><strong>Emoji 不是图标系统</strong>——标题前不要放 emoji，偶尔在正文中用一两个可以</li>
+  <li><strong>圆角不超过 8-12px</strong>——AI 喜欢 16-24px 的大圆角，看起来像儿童玩具</li>
+  <li><strong>边框用 1px 浅灰</strong>——不要用鲜艳的彩色边框</li>
+  <li><strong>阴影要轻</strong>——<code>box-shadow: 0 1px 3px rgba(0,0,0,0.08)</code> 就够了，不要多层重阴影</li>
+  <li><strong>不要给每个区块加背景色</strong>——留白本身就是区分</li>
+  <li><strong>图标用 SVG 或者不用</strong>，不要用彩色 emoji 当图标</li>
+</ul>
+
+<div class="compare">
+  <div class="bad">
+    <div class="bad-label">AI 味装饰</div>
+    <p>🚀 革命性功能</p>
+    <p>⚡ 极速体验</p>
+    <p>🔒 安全可靠</p>
+    <p style="margin-top: 8px; font-size: 12px; color: #999;">每个标题前面都是 emoji，圆角 20px，彩色渐变边框，加上 "glow" 光晕效果。</p>
+  </div>
+  <div class="good">
+    <div class="good-label">克制的装饰</div>
+    <p><strong>功能</strong></p>
+    <p><strong>性能</strong></p>
+    <p><strong>安全</strong></p>
+    <p style="margin-top: 8px; font-size: 12px; color: #999;">纯文字标题 + 加粗。如果需要图标，用单色 SVG。圆角 6-8px。边框 1px #e8e8ed。</p>
+  </div>
+</div>
+
+<hr>
+
+<!-- ============================== -->
+<h2>五、文案：说人话</h2>
+
+<h3>原则</h3>
+<ul>
+  <li><strong>删掉所有空洞的形容词</strong>——"革命性的"、"无缝的"、"开创性的"、"赋能"</li>
+  <li><strong>删掉所有"核心优势"式的营销段</strong>——直接说做了什么</li>
+  <li><strong>标题写具体内容</strong>——不要写"核心架构"，写"系统怎么分层的"</li>
+  <li><strong>技术文档用直白语气</strong>——"这个模块做什么"，不要"该模块旨在提供…"</li>
+  <li><strong>数字比形容词有说服力</strong>——"CPU &lt; 2%" 比 "极致轻量" 有用</li>
+</ul>
+
+<div class="compare">
+  <div class="bad">
+    <div class="bad-label">AI 味文案</div>
+    <p>"我们的<strong>革命性</strong>架构采用<strong>尖端</strong>的混合式设计，<strong>无缝融合</strong>原生性能与<strong>智能化</strong>AI 能力，为用户<strong>赋能</strong>全新的效率体验。"</p>
+  </div>
+  <div class="good">
+    <div class="good-label">说人话</div>
+    <p>"Swift 做系统级采集，Electron 跑业务逻辑和 UI，两个进程通过 Unix Socket 通信。AI 部分调 Qwen API。"</p>
+  </div>
+</div>
+
+<hr>
+
+<!-- ============================== -->
+<h2>六、图表：自己画而不是 ASCII</h2>
+
+<h3>原则</h3>
+<ul>
+  <li><strong>架构图、流程图用内联 SVG</strong>——可控、清晰、不依赖外部资源</li>
+  <li><strong>不要用 ASCII art</strong>——那是 AI 的另一个舒适区</li>
+  <li><strong>配色跟页面一致</strong>——图表里的颜色也要克制，别在图里突然用上五颜六色</li>
+  <li><strong>连线用灰色</strong>——不要用鲜艳颜色画箭头</li>
+  <li><strong>节点背景用浅色</strong>——白色/浅灰底 + 灰色边框，重点节点可以用一个浅色底（浅绿/浅黄/浅蓝）</li>
+</ul>
+
+<h3>SVG 配色参考</h3>
+<div class="palette">
+  <div class="swatch" style="background: #fff; color: #86868b; border: 1px solid #d2d2d7;">默认节点</div>
+  <div class="swatch" style="background: #f5f5f7; color: #424245;">背景区域</div>
+  <div class="swatch" style="background: #dcfce7; color: #166534; border-color: #86efac;">正面状态</div>
+  <div class="swatch" style="background: #fef9c3; color: #854d0e; border-color: #ca8a04;">警告状态</div>
+  <div class="swatch" style="background: #fee2e2; color: #991b1b; border-color: #dc2626;">错误状态</div>
+  <div class="swatch" style="background: #e0f2fe; color: #0c4a6e; border-color: #0284c7;">信息状态</div>
+</div>
+
+<hr>
+
+<!-- ============================== -->
+<h2>七、CSS 速查：直接复制</h2>
+<p>下面这套基础样式可以直接用在技术文档类页面里，覆盖了上面提到的所有规则。</p>
+
+<div class="demo-box">
+<pre style="background: none; border: none; padding: 0; margin: 0; font-size: 12px; color: #424245;">
+body {
+  font-family: -apple-system, "Helvetica Neue", "PingFang SC", sans-serif;
+  color: #1d1d1f;
+  background: #fff;
+  line-height: 1.8;
+  -webkit-font-smoothing: antialiased;
+}
+
+.wrap {
+  max-width: 800px;        /* 不要太宽 */
+  margin: 0 auto;
+  padding: 64px 28px 100px;
+}
+
+h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+h2 {
+  font-size: 18px; font-weight: 600;
+  margin: 52px 0 14px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #d2d2d7;  /* 不要用彩色 */
+}
+h3 { font-size: 15px; font-weight: 600; margin: 28px 0 8px; }
+
+p { font-size: 14px; color: #424245; margin: 6px 0; }
+
+code {
+  font-family: "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  background: #f5f5f7;    /* 浅灰背景 */
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { background: #f5f5f7; font-weight: 600; }
+th, td { padding: 8px 12px; border-bottom: 1px solid #e8e8ed; }
+
+a { color: #0066cc; text-decoration: none; }
+a:hover { text-decoration: underline; }
+</pre>
+</div>
+
+<hr>
+
+<!-- ============================== -->
+<h2>八、给 AI 的约束 Prompt</h2>
+<p>在让 AI 生成网页时，把下面这段加到 prompt 或 CLAUDE.md 中，可以大幅降低 AI 味：</p>
+
+<div class="demo-box">
+<pre style="background: none; border: none; padding: 0; margin: 0; font-size: 12px; color: #424245;">
+## 视觉设计约束（必须遵守）
+
+配色：
+- 白色底色（#fff），文字用灰色阶梯（#1d1d1f / #424245 / #6e6e73 / #86868b）
+- 最多一个强调色，推荐 #0066cc 或项目品牌色
+- 禁止蓝紫渐变、禁止 background-clip:text 渐变文字
+- 禁止深色/暗黑主题（除非我明确要求）
+- 边框统一用 #d2d2d7 或 #e8e8ed
+
+布局：
+- 内容宽度 700-900px，居中
+- 标题左对齐，不居中
+- 禁止三列等宽卡片布局
+- 间距有节奏：h2 上方 48-56px，h3 上方 28px，段落间 8px
+
+字体：
+- 使用系统字体栈，不加载外部字体
+- 正文 14px，行高 1.8
+- 标题字号：h1=26px, h2=18px, h3=15px
+
+装饰：
+- 禁止在标题前放 emoji
+- 圆角不超过 8px
+- 阴影最多 box-shadow: 0 1px 3px rgba(0,0,0,0.08)
+- 不要给区块加彩色背景，用留白分隔
+
+文案：
+- 删除"革命性""无缝""赋能""智能化"等空洞词汇
+- 说具体做了什么，不要说"旨在提供"
+- 用数字代替形容词
+
+图表：
+- 用内联 SVG 画架构图/流程图
+- 不要用 ASCII art
+- 图中颜色克制，连线用 #6e6e73，节点用白底/浅灰底
+</pre>
+</div>
+
+<hr>
+
+<h2>九、自查清单</h2>
+<p>页面做完后，对着这个清单过一遍：</p>
+
+<div class="rule">
+  <div class="rule-title">1. 配色</div>
+  <p>页面是不是只用了 1-2 个彩色？有没有渐变色文字？有没有蓝紫渐变？深色背景是不是必要的？</p>
+</div>
+<div class="rule">
+  <div class="rule-title">2. 布局</div>
+  <p>有没有三列等宽卡片并排？标题是不是居中？内容是不是撑满了全屏宽度？间距有没有节奏变化？</p>
+</div>
+<div class="rule">
+  <div class="rule-title">3. 字体</div>
+  <p>加载了外部字体吗？有没有必要？中文标题加了 letter-spacing 吗？字号层级清晰吗？</p>
+</div>
+<div class="rule">
+  <div class="rule-title">4. 装饰</div>
+  <p>标题前有 emoji 吗？圆角超过 12px 了吗？有彩色边框或光晕效果吗？阴影层数超过一层了吗？</p>
+</div>
+<div class="rule">
+  <div class="rule-title">5. 文案</div>
+  <p>有没有"革命性""无缝""赋能"这类词？标题够具体吗？能不能用一句人话说清楚？</p>
+</div>
+<div class="rule">
+  <div class="rule-title">6. 独特性</div>
+  <p>把这个页面和另外五个 AI 生成的页面放一起，能一眼认出来吗？如果不能，哪里太"平均"了？</p>
+</div>
+
+<p class="footer">2025 · 适用于技术文档、Landing Page、内部工具等场景</p>
+
+</div>
+</body>
+</html>

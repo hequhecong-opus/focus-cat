@@ -1,0 +1,151 @@
+import { HelperBridge } from './helper-bridge';
+import { FlowStateMachine } from './flow-state-machine';
+import { CoachEngine } from './coach-engine';
+import { ScreenshotService } from './screenshot-service';
+import { GitTracker } from './git-tracker';
+import {
+  insertWindowEvent, insertKeyboardEvent, insertAppSwitchEvent,
+  insertMouseEvent, insertBrowserUrlEvent, insertSystemEvent,
+  insertScreenLockEvent, insertClipboardEvent,
+} from './database';
+import {
+  WindowFocusEvent, KeyboardRhythmEvent, AppSwitchEvent,
+  MouseActivityEvent, BrowserUrlEvent, SystemStateEvent,
+  ScreenLockEvent, ClipboardFlowEvent, CoachAlert, ScreenshotInsight, GitSnapshot,
+} from '../shared/types';
+
+/**
+ * 数据采集管理器
+ * 协调所有信号源：HelperBridge + ScreenshotService + GitTracker → FlowStateMachine + CoachEngine
+ */
+export class Collector {
+  private helperBridge: HelperBridge;
+  private flowMachine: FlowStateMachine;
+  private coachEngine: CoachEngine;
+  private screenshotService: ScreenshotService;
+  private gitTracker: GitTracker;
+  private tickInterval: ReturnType<typeof setInterval> | null = null;
+  private onAlert: ((alert: CoachAlert) => void) | null = null;
+
+  constructor() {
+    this.helperBridge = new HelperBridge();
+    this.flowMachine = new FlowStateMachine();
+    this.coachEngine = new CoachEngine(this.flowMachine);
+    this.screenshotService = new ScreenshotService();
+    this.gitTracker = new GitTracker();
+  }
+
+  getFlowMachine(): FlowStateMachine { return this.flowMachine; }
+  getCoachEngine(): CoachEngine { return this.coachEngine; }
+  getScreenshotService(): ScreenshotService { return this.screenshotService; }
+
+  setAlertHandler(handler: (alert: CoachAlert) => void): void {
+    this.onAlert = handler;
+  }
+
+  async start(): Promise<void> {
+    this.setupHelperEvents();
+    this.setupScreenshotEvents();
+    this.setupGitEvents();
+    this.setupCoachAlerts();
+
+    await this.helperBridge.start();
+    this.screenshotService.start();
+    this.gitTracker.start();
+    this.startFlowTick();
+
+    console.log('[Collector] Started (all signal sources)');
+  }
+
+  stop(): void {
+    this.helperBridge.stop();
+    this.screenshotService.stop();
+    this.gitTracker.stop();
+    if (this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+    console.log('[Collector] Stopped');
+  }
+
+  // ===== Helper Bridge 事件（系统级采集） =====
+
+  private setupHelperEvents(): void {
+    this.helperBridge.on('window_focus', (event: WindowFocusEvent) => {
+      insertWindowEvent(event.timestamp, event.appName, event.windowTitle, event.bundleId);
+      this.flowMachine.onWindowFocus(event.bundleId);
+      // 通过窗口标题动态发现 Git 项目
+      this.gitTracker.addFromWindowTitle(event.windowTitle, event.bundleId);
+    });
+
+    this.helperBridge.on('keyboard_rhythm', (event: KeyboardRhythmEvent) => {
+      insertKeyboardEvent(event.timestamp, event.keyCount, event.intervalMs);
+      this.flowMachine.onKeyboardRhythm(event.keyCount);
+    });
+
+    this.helperBridge.on('app_switch', (event: AppSwitchEvent) => {
+      insertAppSwitchEvent(event.timestamp, event.fromApp, event.toApp, event.fromBundleId, event.toBundleId);
+      this.coachEngine.onAppSwitch(event.fromBundleId, event.toBundleId);
+    });
+
+    this.helperBridge.on('mouse_activity', (event: MouseActivityEvent) => {
+      insertMouseEvent(event.timestamp, event.movePixels, event.moveCount, event.clickCount, event.scrollDeltaY);
+    });
+
+    this.helperBridge.on('browser_url', (event: BrowserUrlEvent) => {
+      insertBrowserUrlEvent(event.timestamp, event.url, event.domain, event.browserApp, event.browserBundleId);
+      this.coachEngine.onBrowserUrl(event.domain);
+    });
+
+    this.helperBridge.on('system_state', (event: SystemStateEvent) => {
+      insertSystemEvent(event.timestamp, event.idleSeconds, event.screenCount, event.batteryLevel, event.isCharging, event.micInUse);
+      this.screenshotService.setIdleSeconds(event.idleSeconds);
+      this.coachEngine.onSystemState(event.idleSeconds, event.batteryLevel, event.isCharging, event.micInUse);
+    });
+
+    this.helperBridge.on('screen_lock', (event: ScreenLockEvent) => {
+      insertScreenLockEvent(event.timestamp, event.isLocked);
+    });
+
+    this.helperBridge.on('clipboard_flow', (event: ClipboardFlowEvent) => {
+      insertClipboardEvent(event.timestamp, event.sourceApp, event.sourceBundleId, event.contentType, event.contentLength);
+    });
+  }
+
+  // ===== 截屏理解事件 =====
+
+  private setupScreenshotEvents(): void {
+    this.screenshotService.on('insight', (insight: ScreenshotInsight) => {
+      this.coachEngine.onScreenshotInsight(
+        insight,
+        this.screenshotService.getConsecutiveEntertainmentCount(),
+        this.screenshotService.getConsecutiveErrorCount(),
+      );
+    });
+  }
+
+  // ===== Git 追踪事件 =====
+
+  private setupGitEvents(): void {
+    this.gitTracker.on('large_uncommitted', (snapshot: GitSnapshot) => {
+      this.coachEngine.onLargeUncommitted(snapshot);
+    });
+  }
+
+  // ===== 教练提醒输出 =====
+
+  private setupCoachAlerts(): void {
+    this.coachEngine.on('alert', (alert: CoachAlert) => {
+      console.log(`[CoachAlert] ${alert.emoji} Level ${alert.level}: ${alert.message}`);
+      if (this.onAlert) {
+        this.onAlert(alert);
+      }
+    });
+  }
+
+  private startFlowTick(): void {
+    this.tickInterval = setInterval(() => {
+      this.flowMachine.tick();
+    }, 30 * 1000);
+  }
+}

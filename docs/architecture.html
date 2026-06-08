@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>专注喵 - 技术架构方案</title>
+<style>
+  :root {
+    --bg: #0f0f1a;
+    --card: #1a1a2e;
+    --border: #2a2a4a;
+    --text: #e0e0e0;
+    --text-secondary: #a0a0b0;
+    --accent: #7c5cfc;
+    --accent-light: #a78bfa;
+    --green: #34d399;
+    --orange: #fb923c;
+    --red: #f87171;
+    --blue: #60a5fa;
+    --yellow: #fbbf24;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+    padding: 40px 20px;
+  }
+  .container { max-width: 1100px; margin: 0 auto; }
+  h1 {
+    font-size: 2.4em;
+    text-align: center;
+    margin-bottom: 8px;
+    background: linear-gradient(135deg, var(--accent-light), var(--green));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .subtitle {
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 1.1em;
+    margin-bottom: 48px;
+  }
+  h2 {
+    font-size: 1.6em;
+    margin: 48px 0 20px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid var(--accent);
+    color: var(--accent-light);
+  }
+  h3 {
+    font-size: 1.2em;
+    margin: 28px 0 12px;
+    color: var(--green);
+  }
+  h4 {
+    font-size: 1.05em;
+    margin: 20px 0 8px;
+    color: var(--orange);
+  }
+  p { margin: 10px 0; color: var(--text); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin: 16px 0;
+  }
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 16px;
+    margin: 16px 0;
+  }
+  .card-sm {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+  }
+  .card-sm .card-title {
+    font-weight: 700;
+    font-size: 1.05em;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card-sm p, .card-sm li { font-size: 0.92em; color: var(--text-secondary); }
+  .badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 20px;
+    font-size: 0.78em;
+    font-weight: 600;
+  }
+  .badge-swift { background: #f05138; color: #fff; }
+  .badge-ts { background: #3178c6; color: #fff; }
+  .badge-react { background: #61dafb; color: #000; }
+  .badge-sqlite { background: #003b57; color: #fff; }
+  .badge-llm { background: var(--accent); color: #fff; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0;
+    font-size: 0.92em;
+  }
+  th, td {
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    text-align: left;
+  }
+  th { background: #22223a; color: var(--accent-light); font-weight: 600; }
+  td { color: var(--text-secondary); }
+  code {
+    background: #22223a;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 0.88em;
+    color: var(--green);
+  }
+  pre {
+    background: #12121f;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+    overflow-x: auto;
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 0.85em;
+    line-height: 1.6;
+    margin: 14px 0;
+    color: var(--text-secondary);
+  }
+  ul, ol { margin: 10px 0 10px 24px; }
+  li { margin: 4px 0; color: var(--text-secondary); }
+  .arch-diagram {
+    background: #12121f;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin: 20px 0;
+    font-family: 'SF Mono', monospace;
+    font-size: 0.82em;
+    line-height: 1.5;
+    white-space: pre;
+    overflow-x: auto;
+    color: var(--text-secondary);
+  }
+  .highlight { color: var(--accent-light); font-weight: 600; }
+  .flow-arrow { color: var(--green); }
+  .section-desc {
+    color: var(--text-secondary);
+    font-size: 0.95em;
+    margin-bottom: 16px;
+  }
+  .tag-list { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .toc {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 32px;
+    margin: 0 0 40px;
+  }
+  .toc h3 { color: var(--accent-light); margin: 0 0 12px; }
+  .toc ol { margin: 0 0 0 20px; }
+  .toc li { margin: 5px 0; }
+  .toc a { color: var(--blue); text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  .meta-info {
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 0.85em;
+    margin-bottom: 40px;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>😸 专注喵 · 技术架构方案</h1>
+<p class="subtitle">FocusCat — Mac 个人效率 AI 陪伴助手</p>
+<p class="meta-info">版本 1.0.0 · 更新于 2025-06-08 · Electron + Swift + Qwen LLM</p>
+
+<!-- 目录 -->
+<div class="toc">
+  <h3>📑 目录</h3>
+  <ol>
+    <li><a href="#overview">系统总览</a></li>
+    <li><a href="#arch-diagram">架构全景图</a></li>
+    <li><a href="#native-layer">原生采集层（Swift Helper）</a></li>
+    <li><a href="#ipc-protocol">进程通信协议</a></li>
+    <li><a href="#analysis-layer">分析引擎层（Node.js）</a></li>
+    <li><a href="#ai-layer">AI 智能层</a></li>
+    <li><a href="#storage-layer">数据存储层</a></li>
+    <li><a href="#ui-layer">UI 展示层</a></li>
+    <li><a href="#file-structure">项目文件结构</a></li>
+    <li><a href="#data-flow">端到端数据流</a></li>
+    <li><a href="#privacy">隐私与安全</a></li>
+    <li><a href="#tech-stack">技术栈一览</a></li>
+  </ol>
+</div>
+
+<!-- ==================== 1. 系统总览 ==================== -->
+<h2 id="overview">一、系统总览</h2>
+<div class="card">
+  <p><strong>专注喵</strong>是一款运行在 macOS 上的个人效率 AI 陪伴助手。它以常驻 MenuBar 的猫咪形象呈现，通过<strong>无感数据采集 → 多模态 AI 理解 → 智能陪伴提示 → 结构化日报</strong>四层能力，帮助用户洞察自身工作模式、维持心流状态、提升深度工作效率。</p>
+  <p>核心理念：<strong>不改变用户行为，先让用户看见自己的行为</strong>。所有数据纯本地存储，仅 AI 分析时调用云端 API。</p>
+</div>
+
+<h3>设计原则</h3>
+<ul>
+  <li><strong>纯本地优先</strong>：所有数据存储在 <code>~/.focuscat/</code>，截屏压缩后存 <code>~/cat_screenshot/</code>，零网络传输（仅 AI API 调用除外）</li>
+  <li><strong>零打扰采集</strong>：Swift 原生 daemon，CPU &lt; 2%，用户无感知</li>
+  <li><strong>AI 驱动决策</strong>：LLM 心跳机制替代硬编码规则，上下文感知、频率自适应</li>
+  <li><strong>克制的陪伴</strong>：猫咪提示严格限频，避免成为新的干扰源</li>
+</ul>
+
+<!-- ==================== 2. 架构全景图 ==================== -->
+<h2 id="arch-diagram">二、架构全景图</h2>
+<div class="arch-diagram">
+┌──────────────────────────────────────────────────────────────────────────┐
+│                          <span class="highlight">macOS Application Bundle</span>                         │
+│                                                                          │
+│  ┌─────────────────────────┐       ┌──────────────────────────────────┐  │
+│  │  <span class="highlight">Swift Helper</span>              │       │  <span class="highlight">Electron Main Process</span>            │  │
+│  │  (原生 daemon 进程)       │       │  (Node.js + TypeScript)           │  │
+│  │                          │       │                                   │  │
+│  │  · WindowMonitor         │       │  · Collector (信号协调)            │  │
+│  │  · KeyboardMonitor       │       │  · FlowStateMachine (心流状态机)  │  │
+│  │  · MouseMonitor          │ <span class="flow-arrow">───→</span>  │  · CatAdvisor (LLM 心跳决策)     │  │
+│  │  · SystemMonitor         │  UDS  │  · ScreenshotService (截屏理解)   │  │
+│  │  · BrowserMonitor        │ <span class="flow-arrow">←───</span>  │  · GitTracker (Git 活动追踪)     │  │
+│  │  · ClipboardMonitor      │       │  · ReportScheduler (日报生成)     │  │
+│  │  · ScreenCapturer        │       │  · AIService (Qwen API 调用)     │  │
+│  │                          │       │  · Database (SQLite WAL)          │  │
+│  └─────────────────────────┘       └──────────────┬───────────────────┘  │
+│                                                    │ IPC                  │
+│                                    ┌───────────────▼───────────────────┐  │
+│                                    │  <span class="highlight">Electron Renderer Process</span>        │  │
+│                                    │  (React + TypeScript)              │  │
+│                                    │                                    │  │
+│                                    │  · DashboardPage (日报展示)        │  │
+│                                    │  · SettingsPage (设置管理)         │  │
+│                                    │  · SetupPage (引导设置)            │  │
+│                                    └────────────────────────────────────┘  │
+│                                                                           │
+│  ┌──────────────────────┐  ┌────────────────────┐  ┌──────────────────┐  │
+│  │ <span class="highlight">~/.focuscat/</span>          │  │ <span class="highlight">~/cat_screenshot/</span>  │  │ <span class="highlight">macOS Keychain</span>   │  │
+│  │ focuscat.db (SQLite)  │  │ compressed_*.jpg   │  │ Qwen API Key     │  │
+│  │ helper.sock (UDS)     │  │ (720p, 2天保留)     │  │                  │  │
+│  └──────────────────────┘  └────────────────────┘  └──────────────────┘  │
+└──────────────────────────────────────────────────────────────────────────┘
+         │                                   │
+         ▼                                   ▼
+┌─────────────────┐               ┌─────────────────────┐
+│  <span class="highlight">macOS System</span>    │               │  <span class="highlight">Cloud API</span>            │
+│  Accessibility   │               │  Qwen VL (截屏理解)   │
+│  CGEventTap      │               │  Qwen Plus (日报)     │
+│  IOKit           │               │  Qwen Turbo (心跳)    │
+│  CoreAudio       │               │                       │
+│  CGWindowList    │               │  dashscope.aliyuncs   │
+└─────────────────┘               └─────────────────────┘
+</div>
+
+<!-- ==================== 3. 原生采集层 ==================== -->
+<h2 id="native-layer">三、原生采集层（Swift Helper）</h2>
+<p class="section-desc">Swift Helper 是一个独立的原生二进制进程，编译为 <code>FocusCatHelper</code>，随 Electron 应用启动。负责所有系统级数据采集，通过 Unix Domain Socket 向主进程推送事件流。</p>
+
+<div class="card-grid">
+  <div class="card-sm">
+    <div class="card-title">🪟 WindowMonitor <span class="badge badge-swift">Swift</span></div>
+    <p>监听 <code>NSWorkspace</code> 通知，采集窗口焦点变化和 App 切换事件。</p>
+    <ul>
+      <li>事件类型：<code>window_focus</code>、<code>app_switch</code></li>
+      <li>数据：appName、windowTitle、bundleId</li>
+      <li>触发频率：实时（事件驱动）</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">⌨️ KeyboardMonitor <span class="badge badge-swift">Swift</span></div>
+    <p>通过 <code>CGEventTap</code> 监听键盘事件，仅统计按键频率，<strong>不记录键入内容</strong>。</p>
+    <ul>
+      <li>事件类型：<code>keyboard_rhythm</code></li>
+      <li>数据：keyCount、intervalMs</li>
+      <li>上报频率：每 10 秒汇总</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">🖱️ MouseMonitor <span class="badge badge-swift">Swift</span></div>
+    <p>通过 <code>CGEventTap</code> 监听鼠标移动、点击、滚动事件。</p>
+    <ul>
+      <li>事件类型：<code>mouse_activity</code></li>
+      <li>数据：movePixels、clickCount、scrollDeltaY</li>
+      <li>上报频率：每 10 秒汇总</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">💻 SystemMonitor <span class="badge badge-swift">Swift</span></div>
+    <p>通过 IOKit / CoreAudio / DistributedNotificationCenter 采集系统状态。</p>
+    <ul>
+      <li>事件类型：<code>system_state</code>、<code>screen_lock</code></li>
+      <li>数据：idleSeconds、batteryLevel、isCharging、micInUse、isLocked</li>
+      <li>上报频率：每 30 秒</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">🌐 BrowserMonitor <span class="badge badge-swift">Swift</span></div>
+    <p>通过 <code>Accessibility API</code> 读取浏览器地址栏 URL。</p>
+    <ul>
+      <li>事件类型：<code>browser_url</code></li>
+      <li>支持：Chrome / Safari / Firefox / Edge / Arc</li>
+      <li>上报频率：每 15 秒</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">📋 ClipboardMonitor <span class="badge badge-swift">Swift</span></div>
+    <p>通过轮询 <code>NSPasteboard.changeCount</code> 检测剪贴板变化。</p>
+    <ul>
+      <li>事件类型：<code>clipboard_flow</code></li>
+      <li>数据：sourceApp、contentType、contentLength（不记录实际内容）</li>
+      <li>上报频率：每 5 秒检查</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">📸 ScreenCapturer <span class="badge badge-swift">Swift</span></div>
+    <p>通过 <code>CGWindowListCreateImage</code> 截取完整屏幕，保存到 <code>~/cat_screenshot/</code>。</p>
+    <ul>
+      <li>事件类型：<code>screenshot_ready</code></li>
+      <li>输出：PNG 原图 → Node.js 压缩为 720p JPEG</li>
+      <li>频率：每 60 秒（锁屏时自动跳过）</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">🔌 SocketClient <span class="badge badge-swift">Swift</span></div>
+    <p>Unix Domain Socket 客户端，连接到 <code>~/.focuscat/helper.sock</code>，发送 JSON 消息。</p>
+    <ul>
+      <li>协议：JSON + 换行符分隔</li>
+      <li>自动重连机制</li>
+      <li>消息格式：<code>{"type": "...", "payload": {...}}</code></li>
+    </ul>
+  </div>
+</div>
+
+<h3>编译命令</h3>
+<pre>swiftc -O -o resources/FocusCatHelper \
+  Sources/FocusCatHelper/{main,SocketServer,WindowMonitor,KeyboardMonitor,\
+  MouseMonitor,SystemMonitor,BrowserMonitor,ClipboardMonitor,ScreenCapturer}.swift \
+  -framework Cocoa -framework CoreGraphics -framework IOKit \
+  -framework CoreAudio -framework ApplicationServices</pre>
+
+<!-- ==================== 4. 进程通信协议 ==================== -->
+<h2 id="ipc-protocol">四、进程通信协议</h2>
+
+<h3>4.1 Swift Helper ↔ Electron Main（Unix Domain Socket）</h3>
+<div class="card">
+  <p>通信通过 <code>~/.focuscat/helper.sock</code> 的 Unix Domain Socket 进行，使用 JSON + 换行符分隔的文本协议。</p>
+  <p>Electron 主进程启动时创建 Socket Server，Swift Helper 作为客户端连接。</p>
+</div>
+
+<h4>消息格式</h4>
+<pre>{
+  "type": "window_focus",        // 事件类型标识
+  "payload": {                   // 事件数据
+    "timestamp": 1780920000000,
+    "appName": "IntelliJ IDEA",
+    "windowTitle": "focus-cat — cat-advisor.ts",
+    "bundleId": "com.jetbrains.intellij"
+  }
+}</pre>
+
+<h4>支持的事件类型</h4>
+<table>
+  <tr><th>事件类型</th><th>方向</th><th>频率</th><th>说明</th></tr>
+  <tr><td><code>window_focus</code></td><td>Helper → Main</td><td>实时</td><td>窗口焦点变化</td></tr>
+  <tr><td><code>app_switch</code></td><td>Helper → Main</td><td>实时</td><td>App 切换</td></tr>
+  <tr><td><code>keyboard_rhythm</code></td><td>Helper → Main</td><td>10s</td><td>键盘节奏统计</td></tr>
+  <tr><td><code>mouse_activity</code></td><td>Helper → Main</td><td>10s</td><td>鼠标活动汇总</td></tr>
+  <tr><td><code>system_state</code></td><td>Helper → Main</td><td>30s</td><td>系统状态快照</td></tr>
+  <tr><td><code>screen_lock</code></td><td>Helper → Main</td><td>实时</td><td>锁屏/解锁</td></tr>
+  <tr><td><code>browser_url</code></td><td>Helper → Main</td><td>15s</td><td>浏览器 URL</td></tr>
+  <tr><td><code>clipboard_flow</code></td><td>Helper → Main</td><td>5s</td><td>剪贴板变化</td></tr>
+  <tr><td><code>screenshot_ready</code></td><td>Helper → Main</td><td>60s</td><td>截屏完成通知</td></tr>
+</table>
+
+<h3>4.2 Electron Main ↔ Renderer（IPC）</h3>
+<div class="card">
+  <p>使用 Electron 原生 <code>ipcMain.handle</code> / <code>ipcRenderer.invoke</code> 模式，通过 <code>contextBridge</code> 安全暴露 API。</p>
+</div>
+<table>
+  <tr><th>IPC 通道</th><th>说明</th></tr>
+  <tr><td><code>api-key:get/save/validate/delete/exists</code></td><td>API Key 管理</td></tr>
+  <tr><td><code>report:get/recent/generate-now</code></td><td>日报查询与生成</td></tr>
+  <tr><td><code>flow:state</code></td><td>获取当前心流状态</td></tr>
+  <tr><td><code>advisor:set-enabled</code></td><td>猫咪提示开关</td></tr>
+  <tr><td><code>shell:open-external</code></td><td>打开外部链接</td></tr>
+</table>
+
+<!-- ==================== 5. 分析引擎层 ==================== -->
+<h2 id="analysis-layer">五、分析引擎层（Node.js）</h2>
+
+<h3>5.1 Collector — 信号协调器</h3>
+<div class="card">
+  <p><code>Collector</code> 是整个分析层的中枢，负责：</p>
+  <ul>
+    <li>初始化并管理所有子模块（HelperBridge、FlowStateMachine、CatAdvisor、ScreenshotService、GitTracker）</li>
+    <li>接收 Swift Helper 的事件流，分发给对应的分析模块</li>
+    <li>将 CatAdvisor 发出的提示事件传递给 UI 层</li>
+  </ul>
+</div>
+
+<h3>5.2 FlowStateMachine — 心流状态机</h3>
+<div class="card">
+  <p>追踪用户工作状态，实现五态有限状态机：</p>
+</div>
+<div class="arch-diagram">
+                    深度工作 App
+          ┌──────────────────────┐
+          ▼                      │
+       ┌──────┐   5min持续    ┌──────────┐   15min持续    ┌─────────┐
+       │ idle │ ────────────→ │warming_up│ ────────────→ │ in_flow │
+       └──────┘               └──────────┘               └────┬────┘
+          ▲                       │                           │
+          │                  IM/频繁切换                  IM打断/切换过频
+          │                       │                           │
+          │                       ▼                           ▼
+          │                   (回到 idle)              ┌───────────┐
+          │                                            │distracted │
+          │              10min超时                      └─────┬─────┘
+          │◄──────────────────────────────────────────────────┘
+          │                                                   │
+          │                                             回到深度工作
+          │                                                   ▼
+          │                    5min恢复                 ┌───────────┐
+          │◄───────────────────────────────────────────│ recovering│
+                                                       └───────────┘
+</div>
+<table>
+  <tr><th>状态</th><th>含义</th><th>进入条件</th></tr>
+  <tr><td><code>idle</code></td><td>空闲</td><td>初始状态 / 分心超时 / 非深度工作 App</td></tr>
+  <tr><td><code>warming_up</code></td><td>热身中</td><td>开始使用深度工作 App</td></tr>
+  <tr><td><code>in_flow</code></td><td>心流中</td><td>持续深度工作 15 分钟 + 键盘活跃</td></tr>
+  <tr><td><code>distracted</code></td><td>被打断</td><td>心流中切到 IM / 窗口切换过频</td></tr>
+  <tr><td><code>recovering</code></td><td>恢复中</td><td>被打断后回到深度工作 App</td></tr>
+</table>
+
+<h3>5.3 CatAdvisor — LLM 心跳决策引擎</h3>
+<div class="card">
+  <p>核心创新：用 LLM 替代硬编码规则引擎，实现上下文感知的智能提示。</p>
+</div>
+
+<h4>心跳机制</h4>
+<ol>
+  <li><strong>事件触发</strong>：每次收到信号事件（App 切换、截屏理解、系统状态变化、Git 未提交等）时，将事件摘要追加到上下文窗口</li>
+  <li><strong>限频请求</strong>：请求心跳评估，但 LLM 调用最小间隔 <strong>2 分钟</strong>。如果间隔不足，延迟到间隔结束后再触发</li>
+  <li><strong>上下文组装</strong>：组装当前心流状态、最近 15 分钟事件摘要、系统状态快照、最近 10 条提示历史</li>
+  <li><strong>LLM 决策</strong>：调用 <code>qwen-turbo</code> 模型判断是否需要提示、提示内容和紧急程度</li>
+  <li><strong>本地降级</strong>：无 API Key 时使用 5 条本地规则（低电量 / 欢迎回来 / 连续娱乐 / 连续报错 / 长时间工作）</li>
+</ol>
+
+<h4>关键参数</h4>
+<table>
+  <tr><th>参数</th><th>值</th><th>说明</th></tr>
+  <tr><td>心跳最小间隔</td><td>2 分钟</td><td>避免 LLM 调用过频</td></tr>
+  <tr><td>上下文事件保留</td><td>15 分钟</td><td>最近事件的时间窗口</td></tr>
+  <tr><td>提示历史保留</td><td>10 条</td><td>供 LLM 判断避免重复</td></tr>
+  <tr><td>模型</td><td>qwen-turbo</td><td>轻量快速，适合高频调用</td></tr>
+  <tr><td>max_tokens</td><td>300</td><td>决策输出简短</td></tr>
+</table>
+
+<h4>LLM 决策输出</h4>
+<pre>{
+  "shouldAlert": true,
+  "level": 2,          // 1=轻声陪伴, 2=温和提醒, 3=重要提醒, 4=紧急建议
+  "message": "已经连续工作 50 分钟了喵~ 休息一下吧~",
+  "emoji": "😸"
+}</pre>
+
+<h3>5.4 GitTracker — Git 活动追踪</h3>
+<div class="card">
+  <p>通过窗口标题动态发现 Git 项目，定期检查未提交代码量。</p>
+  <ul>
+    <li><strong>项目发现</strong>：从 IDE 窗口标题中提取项目路径，向上查找 <code>.git</code> 目录</li>
+    <li><strong>Diff 统计</strong>：<code>git diff --stat</code> 统计未提交的 insertions / deletions</li>
+    <li><strong>大量未提交告警</strong>：超过 200 行未提交时发出 <code>large_uncommitted</code> 事件</li>
+  </ul>
+</div>
+
+<!-- ==================== 6. AI 智能层 ==================== -->
+<h2 id="ai-layer">六、AI 智能层</h2>
+<p class="section-desc">专注喵使用阿里云 Qwen 系列模型，通过 OpenAI 兼容 API 调用，实现三大 AI 能力。</p>
+
+<div class="card-grid">
+  <div class="card-sm">
+    <div class="card-title">📸 截屏语义理解 <span class="badge badge-llm">qwen3.7-plus</span></div>
+    <p>每 60 秒对压缩后的截屏进行多模态分析，提取：</p>
+    <ul>
+      <li>主要活动类型（coding / chatting / browsing 等）</li>
+      <li>生产力评估和专注度</li>
+      <li>内容下钻：文件名、聊天对象、网页内容、会议主题等</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">🐱 心跳智能决策 <span class="badge badge-llm">qwen-turbo</span></div>
+    <p>基于实时上下文的 LLM 心跳机制：</p>
+    <ul>
+      <li>综合心流状态、事件流、系统状态、提示历史</li>
+      <li>自主决策是否提示及提示内容</li>
+      <li>自动避免过于频繁提示</li>
+    </ul>
+  </div>
+
+  <div class="card-sm">
+    <div class="card-title">📊 智能日报生成 <span class="badge badge-llm">qwen-plus</span></div>
+    <p>每 10 分钟更新当日工作日报：</p>
+    <ul>
+      <li>基于窗口事件、截屏理解、Git 产出、浏览行为等多维数据</li>
+      <li>生成叙事性总结和可执行建议</li>
+      <li>无 API Key 时降级为统计报告</li>
+    </ul>
+  </div>
+</div>
+
+<h3>API 配置</h3>
+<table>
+  <tr><th>用途</th><th>模型</th><th>调用频率</th><th>max_tokens</th><th>temperature</th></tr>
+  <tr><td>截屏理解</td><td>qwen3.7-plus</td><td>~1 次/分钟</td><td>800</td><td>0.3</td></tr>
+  <tr><td>心跳决策</td><td>qwen-turbo</td><td>~1 次/2分钟</td><td>300</td><td>0.7</td></tr>
+  <tr><td>日报生成</td><td>qwen-plus</td><td>~1 次/10分钟</td><td>2000</td><td>0.7</td></tr>
+  <tr><td>API Key 验证</td><td>qwen-turbo</td><td>仅设置时</td><td>10</td><td>-</td></tr>
+</table>
+<p>API 基地址：<code>https://dashscope.aliyuncs.com/compatible-mode/v1</code>（OpenAI 兼容格式）</p>
+<p>API Key 存储：macOS Keychain（<code>keytar</code> 库），不写入配置文件或日志。</p>
+
+<!-- ==================== 7. 数据存储层 ==================== -->
+<h2 id="storage-layer">七、数据存储层</h2>
+
+<h3>7.1 SQLite 数据库</h3>
+<div class="card">
+  <p>使用 <code>better-sqlite3</code>（同步 API），数据库位于 <code>~/.focuscat/focuscat.db</code>，开启 WAL 模式。</p>
+</div>
+
+<h4>核心数据表</h4>
+<table>
+  <tr><th>表名</th><th>说明</th><th>关键字段</th></tr>
+  <tr><td><code>window_events</code></td><td>窗口焦点事件</td><td>timestamp, app_name, window_title, bundle_id</td></tr>
+  <tr><td><code>keyboard_events</code></td><td>键盘节奏</td><td>timestamp, key_count, interval_ms</td></tr>
+  <tr><td><code>app_switch_events</code></td><td>App 切换</td><td>timestamp, from_app, to_app, from_bundle_id, to_bundle_id</td></tr>
+  <tr><td><code>mouse_events</code></td><td>鼠标活动</td><td>timestamp, move_pixels, click_count, scroll_delta_y</td></tr>
+  <tr><td><code>browser_url_events</code></td><td>浏览器 URL</td><td>timestamp, url, domain, browser_app</td></tr>
+  <tr><td><code>system_events</code></td><td>系统状态</td><td>timestamp, idle_seconds, battery_level, mic_in_use</td></tr>
+  <tr><td><code>screen_lock_events</code></td><td>锁屏事件</td><td>timestamp, is_locked</td></tr>
+  <tr><td><code>clipboard_events</code></td><td>剪贴板变化</td><td>timestamp, source_app, content_type, content_length</td></tr>
+  <tr><td><code>screenshot_insights</code></td><td>截屏 AI 理解</td><td>timestamp, primary_activity, activity_detail, content_drilldown</td></tr>
+  <tr><td><code>git_snapshots</code></td><td>Git 活动快照</td><td>timestamp, project_name, branch, insertions, deletions</td></tr>
+  <tr><td><code>flow_sessions</code></td><td>心流会话</td><td>start_time, end_time, duration_minutes, interruptions</td></tr>
+  <tr><td><code>daily_reports</code></td><td>日报</td><td>date, narrative, suggestions, total_work_minutes</td></tr>
+</table>
+
+<h3>7.2 截屏文件存储</h3>
+<table>
+  <tr><th>项目</th><th>说明</th></tr>
+  <tr><td>存储位置</td><td><code>~/cat_screenshot/</code></td></tr>
+  <tr><td>原图格式</td><td>PNG（Swift Helper 截屏后立即保存）</td></tr>
+  <tr><td>压缩格式</td><td>JPEG 720p，quality 60（Node.js sharp 库处理）</td></tr>
+  <tr><td>保留策略</td><td>2 天（每次截屏后自动清理过期文件）</td></tr>
+  <tr><td>命名规则</td><td><code>compressed_{timestamp}.jpg</code></td></tr>
+</table>
+
+<h3>7.3 数据目录迁移</h3>
+<div class="card">
+  <p>应用启动时自动检测旧目录 <code>~/.flowcoach</code>，如果存在则执行迁移：</p>
+  <ol>
+    <li>删除废弃文件（旧数据库 <code>data.db</code>、旧截屏目录 <code>screenshots/</code>）</li>
+    <li>将整个目录重命名为 <code>~/.focuscat</code></li>
+    <li>如果新目录已存在，直接删除旧目录</li>
+  </ol>
+</div>
+
+<!-- ==================== 8. UI 展示层 ==================== -->
+<h2 id="ui-layer">八、UI 展示层</h2>
+
+<h3>8.1 系统托盘（MenuBar Tray）</h3>
+<div class="card">
+  <ul>
+    <li><strong>猫咪状态图标</strong>：根据心流状态动态切换 emoji（😺 空闲 / 😼 热身 / 😸 心流 / 🙀 打断 / 😿 恢复）</li>
+    <li><strong>右键菜单</strong>：查看状态、打开日报、设置、手动生成日报、让猫咪安静、退出</li>
+    <li><strong>点击弹窗</strong>：480×640 的 React 面板，展示日报和设置</li>
+  </ul>
+</div>
+
+<h3>8.2 系统通知</h3>
+<div class="card">
+  <p>猫咪提示通过 macOS 原生 <code>Notification</code> API 弹出：</p>
+  <ul>
+    <li>Level 1-2（轻声/温和）：静音通知，自动消失</li>
+    <li>Level 3-4（重要/紧急）：带声音通知，持久显示</li>
+  </ul>
+</div>
+
+<h3>8.3 React 页面</h3>
+<table>
+  <tr><th>页面</th><th>文件</th><th>功能</th></tr>
+  <tr><td>Dashboard</td><td><code>DashboardPage.tsx</code></td><td>日报展示、心流状态、历史报告列表</td></tr>
+  <tr><td>Settings</td><td><code>SettingsPage.tsx</code></td><td>API Key 管理、猫咪提示开关</td></tr>
+  <tr><td>Setup</td><td><code>SetupPage.tsx</code></td><td>首次启动引导设置</td></tr>
+</table>
+
+<!-- ==================== 9. 项目文件结构 ==================== -->
+<h2 id="file-structure">九、项目文件结构</h2>
+<pre>
+focus-cat/
+├── src/
+│   ├── main/                          # Electron 主进程
+│   │   ├── index.ts                   # 应用入口、Tray、窗口管理
+│   │   ├── preload.ts                 # contextBridge 安全桥接
+│   │   ├── collector.ts               # 信号协调器（中枢）
+│   │   ├── helper-bridge.ts           # Swift Helper 通信桥
+│   │   ├── flow-state-machine.ts      # 心流五态状态机
+│   │   ├── cat-advisor.ts             # LLM 心跳决策引擎
+│   │   ├── screenshot-service.ts      # 截屏压缩 + VLM 理解
+│   │   ├── git-tracker.ts             # Git 活动追踪
+│   │   ├── ai-service.ts             # Qwen API 调用 + 日报生成
+│   │   ├── report-scheduler.ts        # 日报调度器
+│   │   ├── database.ts               # SQLite CRUD + 迁移
+│   │   └── ipc-handlers.ts           # IPC 处理器注册
+│   ├── renderer/                      # Electron 渲染进程
+│   │   ├── index.tsx                  # React 入口
+│   │   ├── index.html                 # HTML 模板
+│   │   ├── App.tsx                    # 路由
+│   │   ├── types.d.ts                 # API 类型声明
+│   │   ├── pages/
+│   │   │   ├── DashboardPage.tsx
+│   │   │   ├── SettingsPage.tsx
+│   │   │   └── SetupPage.tsx
+│   │   └── styles/
+│   │       └── global.css
+│   └── shared/
+│       └── types.ts                   # 共享类型定义
+├── swift-helper/
+│   └── Sources/FocusCatHelper/        # Swift 原生 daemon
+│       ├── main.swift                 # 入口、初始化所有监控器
+│       ├── SocketServer.swift         # UDS 客户端
+│       ├── WindowMonitor.swift
+│       ├── KeyboardMonitor.swift
+│       ├── MouseMonitor.swift
+│       ├── SystemMonitor.swift
+│       ├── BrowserMonitor.swift
+│       ├── ClipboardMonitor.swift
+│       └── ScreenCapturer.swift
+├── docs/
+│   ├── product-design.md             # 产品设计文档
+│   ├── data-collection-design.md     # 数据采集设计
+│   └── architecture.html             # 技术架构方案（本文件）
+├── package.json
+├── tsconfig.json / tsconfig.main.json / tsconfig.renderer.json
+└── webpack.renderer.config.js
+</pre>
+
+<!-- ==================== 10. 端到端数据流 ==================== -->
+<h2 id="data-flow">十、端到端数据流</h2>
+<div class="arch-diagram">
+<span class="highlight">信号采集</span>                      <span class="highlight">分析处理</span>                        <span class="highlight">AI 理解</span>                     <span class="highlight">输出</span>
+
+ 窗口焦点 ──┐                  ┌→ FlowStateMachine ──┐
+ 键盘节奏 ──┤                  │   (心流状态追踪)      │
+ 鼠标活动 ──┤   HelperBridge   │                      ├→ CatAdvisor ───→ 😸 系统通知
+ 系统状态 ──┼→ (UDS 解析) ──→ Collector              │   (LLM 心跳)
+ 浏览器URL ─┤                  │                      │
+ 剪贴板   ──┤                  ├→ ScreenshotService ──┘
+ 截屏文件 ──┘                  │   (VLM 压缩+分析)         ┌→ 📊 日报面板
+                               │                           │
+                               ├→ GitTracker ──────────────┤
+                               │   (Git diff 统计)         │
+                               │                           │
+                               └→ ReportScheduler ─────────┘
+                                   (10分钟调度)
+                                        │
+                                        ▼
+                                   SQLite (WAL)
+                                  ~/.focuscat/focuscat.db
+</div>
+
+<!-- ==================== 11. 隐私与安全 ==================== -->
+<h2 id="privacy">十一、隐私与安全</h2>
+
+<div class="card">
+  <h3>隐私红线 🔴</h3>
+  <table>
+    <tr><th>类别</th><th>策略</th></tr>
+    <tr><td>键盘内容</td><td>❌ <strong>不记录</strong>键入内容，仅统计按键频率</td></tr>
+    <tr><td>剪贴板内容</td><td>❌ <strong>不记录</strong>实际内容，仅记录类型和长度</td></tr>
+    <tr><td>截屏原图</td><td>❌ 压缩分析后<strong>立即删除</strong>原图 PNG</td></tr>
+    <tr><td>网络传输</td><td>❌ 除 VLM/LLM API 调用外<strong>零网络传输</strong></td></tr>
+    <tr><td>数据上传</td><td>❌ <strong>不上传</strong>任何数据到自有服务器</td></tr>
+  </table>
+
+  <h3>安全措施 🔒</h3>
+  <table>
+    <tr><th>措施</th><th>实现</th></tr>
+    <tr><td>API Key 存储</td><td>macOS Keychain（系统级加密，<code>keytar</code> 库）</td></tr>
+    <tr><td>数据存储</td><td>本地 SQLite，用户随时可查看/删除</td></tr>
+    <tr><td>截屏保留</td><td>压缩后 JPEG 保留 2 天自动清理</td></tr>
+    <tr><td>截屏开关</td><td>用户可关闭截屏理解，退化为纯系统 API 分析</td></tr>
+    <tr><td>猫咪静音</td><td>一键让猫咪闭嘴（<code>advisor:set-enabled</code>）</td></tr>
+    <tr><td>进程隔离</td><td>Swift Helper 独立进程，contextIsolation 启用</td></tr>
+  </table>
+</div>
+
+<!-- ==================== 12. 技术栈一览 ==================== -->
+<h2 id="tech-stack">十二、技术栈一览</h2>
+
+<table>
+  <tr><th>层</th><th>技术</th><th>版本</th><th>说明</th></tr>
+  <tr><td>原生采集</td><td>Swift CLI</td><td>5.x</td><td>编译为独立二进制，CGEventTap / Accessibility / IOKit / CoreAudio / CGWindowList</td></tr>
+  <tr><td>应用框架</td><td>Electron</td><td>33.x</td><td>MenuBar Tray App，主进程 + 渲染进程</td></tr>
+  <tr><td>主进程</td><td>TypeScript + Node.js</td><td>TS 5.x</td><td>事件驱动架构，状态机 + LLM 决策</td></tr>
+  <tr><td>渲染进程</td><td>React + TypeScript</td><td>React 19.x</td><td>日报面板、设置页面</td></tr>
+  <tr><td>构建工具</td><td>Webpack + tsc</td><td>Webpack 5.x</td><td>渲染进程打包 / 主进程编译</td></tr>
+  <tr><td>数据库</td><td>better-sqlite3</td><td>11.x</td><td>同步 API，WAL 模式，本地存储</td></tr>
+  <tr><td>图像处理</td><td>sharp</td><td>0.33.x</td><td>截屏压缩到 720p JPEG</td></tr>
+  <tr><td>AI API</td><td>OpenAI SDK</td><td>4.x</td><td>兼容 Qwen API 格式调用</td></tr>
+  <tr><td>密钥管理</td><td>keytar</td><td>7.x</td><td>macOS Keychain 读写</td></tr>
+  <tr><td>进程通信</td><td>Unix Domain Socket</td><td>-</td><td>JSON + 换行符分隔的文本协议</td></tr>
+  <tr><td>打包分发</td><td>electron-builder</td><td>25.x</td><td>签名 + 公证 + DMG 打包</td></tr>
+</table>
+
+<p style="text-align:center; color:var(--text-secondary); margin-top:60px; font-size:0.85em;">
+  — 😸 专注喵 · FocusCat · Built with ❤️ —
+</p>
+
+</div>
+</body>
+</html>

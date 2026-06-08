@@ -1,0 +1,29 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+contextBridge.exposeInMainWorld('focusCatApi', {
+  // 系统能力
+  openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
+
+  // API Key 管理
+  getApiKey: () => ipcRenderer.invoke('api-key:get'),
+  saveApiKey: (key: string) => ipcRenderer.invoke('api-key:save', key),
+  validateApiKey: (key: string) => ipcRenderer.invoke('api-key:validate', key),
+  deleteApiKey: () => ipcRenderer.invoke('api-key:delete'),
+  apiKeyExists: () => ipcRenderer.invoke('api-key:exists'),
+
+  // 日报
+  getReport: (date: string) => ipcRenderer.invoke('report:get', date),
+  getRecentReports: (limit?: number) => ipcRenderer.invoke('report:recent', limit),
+  generateReportNow: () => ipcRenderer.invoke('report:generate-now'),
+
+  // 心流状态
+  getFlowState: () => ipcRenderer.invoke('flow:state'),
+
+  // 教练开关
+  setCoachEnabled: (enabled: boolean) => ipcRenderer.invoke('coach:set-enabled', enabled),
+
+  // 导航事件监听
+  onNavigate: (callback: (page: string) => void) => {
+    ipcRenderer.on('navigate', (_event, page) => callback(page));
+  },
+});

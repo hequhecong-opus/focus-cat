@@ -186,14 +186,22 @@ export class CatAdvisor extends EventEmitter {
     this.heartbeatPending = false;
 
     const apiKey = await getApiKey();
+    const source = apiKey ? 'LLM' : 'local-fallback';
+    console.log(`[CatAdvisor] Heartbeat start (${source}), context events: ${this.contextEvents.length}`);
+
     const decision = apiKey
       ? await this.callLlmForDecisionSafe(apiKey)
       : this.evaluateLocalFallback();
 
-    if (decision && decision.shouldAlert && decision.message) {
+    if (!decision) {
+      console.log('[CatAdvisor] Heartbeat result: no decision (null)');
+    } else if (!decision.shouldAlert) {
+      console.log('[CatAdvisor] Heartbeat result: shouldAlert=false');
+    } else {
+      console.log(`[CatAdvisor] Heartbeat result: ALERT level=${decision.level} "${decision.message}"`);
       const alert: CatAlert = {
         level: (decision.level || 1) as CatAlert['level'],
-        message: decision.message,
+        message: decision.message!,
         emoji: decision.emoji || '🐱',
         timestamp: Date.now(),
       };
@@ -264,7 +272,9 @@ export class CatAdvisor extends EventEmitter {
   private async callLlmForDecision(apiKey: string): Promise<LlmDecision | null> {
     const client = new OpenAI({ apiKey, baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' });
     const contextPrompt = this.buildContextPrompt();
+    console.log('[CatAdvisor] LLM request sending...');
 
+    const startTime = Date.now();
     const response = await client.chat.completions.create({
       model: 'qwen3.7-plus',
       messages: [
@@ -276,7 +286,9 @@ export class CatAdvisor extends EventEmitter {
       extra_body: { enable_thinking: false },
     } as any);
 
+    const elapsed = Date.now() - startTime;
     const content = response.choices[0]?.message?.content || '';
+    console.log(`[CatAdvisor] LLM response (${elapsed}ms): ${content}`);
     return this.parseLlmDecision(content);
   }
 

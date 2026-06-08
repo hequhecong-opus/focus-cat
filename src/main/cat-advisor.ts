@@ -8,7 +8,7 @@ import { FlowStateMachine } from './flow-state-machine';
 import { getApiKey } from './ai-service';
 
 /** LLM 心跳调用最小间隔（毫秒） */
-const HEARTBEAT_MIN_INTERVAL_MS = 2 * 60 * 1000;
+const HEARTBEAT_MIN_INTERVAL_MS = 30 * 1000;
 /** 定时心跳兜底间隔（毫秒），无论是否有事件都会触发 */
 const PERIODIC_HEARTBEAT_MS = 5 * 60 * 1000;
 /** 上下文事件保留时长（毫秒） */
@@ -184,18 +184,22 @@ export class CatAdvisor extends EventEmitter {
    * 如果距离上次 LLM 调用不足 HEARTBEAT_MIN_INTERVAL_MS，则延迟到间隔结束后触发。
    */
   private requestHeartbeat(): void {
-    if (this.heartbeatPending) return;
+    if (this.heartbeatPending) {
+      console.log('[CatAdvisor] Heartbeat request merged (already pending)');
+      return;
+    }
 
     const elapsed = Date.now() - this.lastHeartbeatTime;
     if (elapsed >= HEARTBEAT_MIN_INTERVAL_MS) {
       this.executeHeartbeat();
     } else {
       this.heartbeatPending = true;
-      const delay = HEARTBEAT_MIN_INTERVAL_MS - elapsed;
+      const delaySec = Math.round((HEARTBEAT_MIN_INTERVAL_MS - elapsed) / 1000);
+      console.log(`[CatAdvisor] Heartbeat deferred ${delaySec}s`);
       this.heartbeatTimer = setTimeout(() => {
         this.heartbeatPending = false;
         this.executeHeartbeat();
-      }, delay);
+      }, HEARTBEAT_MIN_INTERVAL_MS - elapsed);
     }
   }
 

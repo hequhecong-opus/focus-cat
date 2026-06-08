@@ -6,3 +6,5 @@ resources/FocusCatHelper
 *.js.map
 *.d.ts.map
 .DS_Store
+identifier.sqlite
+tsconfig.main.tsbuildinfo

@@ -58,6 +58,7 @@ export class Collector {
   }
 
   stop(): void {
+    this.flowMachine.stop();
     this.helperBridge.stop();
     this.screenshotService.stop();
     this.gitTracker.stop();

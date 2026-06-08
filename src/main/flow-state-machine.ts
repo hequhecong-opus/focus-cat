@@ -42,6 +42,11 @@ export class FlowStateMachine extends EventEmitter {
     return (Date.now() - this.flowStartTime) / 60000;
   }
 
+  /** 应用退出时调用，保存正在进行的心流会话 */
+  stop(): void {
+    this.endCurrentFlowSession();
+  }
+
   /** 处理窗口焦点变更 */
   onWindowFocus(bundleId: string): void {
     const previousBundleId = this.currentBundleId;

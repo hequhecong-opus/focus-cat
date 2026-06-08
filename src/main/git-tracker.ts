@@ -20,8 +20,37 @@ export class GitTracker extends EventEmitter {
   private lastCommitHashes: Map<string, string> = new Map();
 
   start(): void {
+    this.discoverProjectsInCommonDirs();
     this.timer = setInterval(() => this.scanAll(), SCAN_INTERVAL_MS);
-    console.log('[GitTracker] Started (dynamic discovery via window titles)');
+    console.log(`[GitTracker] Started, tracking ${this.trackedProjects.size} projects`);
+  }
+
+  /** 启动时主动扫描常见开发目录，自动发现 Git 项目 */
+  private discoverProjectsInCommonDirs(): void {
+    const homeDir = os.homedir();
+    const commonDirs = [
+      path.join(homeDir, 'IdeaProjects'),
+      path.join(homeDir, 'Projects'),
+      path.join(homeDir, 'Developer'),
+      path.join(homeDir, 'workspace'),
+      path.join(homeDir, 'code'),
+    ];
+
+    for (const parentDir of commonDirs) {
+      if (!fs.existsSync(parentDir)) continue;
+      try {
+        const entries = fs.readdirSync(parentDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+          const projectPath = path.join(parentDir, entry.name);
+          const gitRoot = this.findGitRoot(projectPath);
+          if (gitRoot && !this.trackedProjects.has(gitRoot)) {
+            this.trackedProjects.add(gitRoot);
+            console.log(`[GitTracker] Auto-discovered: ${gitRoot}`);
+          }
+        }
+      } catch { /* 目录不可读则跳过 */ }
+    }
   }
 
   stop(): void {
@@ -41,7 +70,7 @@ export class GitTracker extends EventEmitter {
       const gitRoot = this.findGitRoot(candidatePath);
       if (gitRoot && !this.trackedProjects.has(gitRoot)) {
         this.trackedProjects.add(gitRoot);
-        console.log(`[GitTracker] Discovered project: ${gitRoot}`);
+        console.log(`[GitTracker] Discovered from window title: ${gitRoot}`);
       }
     }
   }

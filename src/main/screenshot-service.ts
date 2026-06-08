@@ -50,7 +50,14 @@ export class ScreenshotService extends EventEmitter {
 
   /** 当 Swift Helper 发来 screenshot_ready 事件时调用 */
   async onScreenshotReady(payload: { timestamp: number; filePath: string; error?: string }): Promise<void> {
-    if (!this.enabled || this.isProcessing) return;
+    if (!this.enabled) {
+      console.log('[ScreenshotService] Skipped: disabled');
+      return;
+    }
+    if (this.isProcessing) {
+      console.log('[ScreenshotService] Skipped: already processing');
+      return;
+    }
 
     if (payload.error || !payload.filePath) {
       console.log('[ScreenshotService] Swift Helper capture failed');
@@ -65,9 +72,12 @@ export class ScreenshotService extends EventEmitter {
 
     const apiKey = await getApiKey();
     if (!apiKey) {
+      console.log('[ScreenshotService] Skipped: no API key');
       this.deleteFile(screenshotPath);
       return;
     }
+
+    console.log('[ScreenshotService] Processing screenshot:', screenshotPath);
 
     this.isProcessing = true;
     const compressedPath = path.join(SCREENSHOT_DIR, `compressed_${payload.timestamp}.jpg`);

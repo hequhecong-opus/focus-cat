@@ -78,6 +78,44 @@ export interface ScreenshotInsight {
   isProductive: boolean;
   engagementLevel: 'high' | 'medium' | 'low';
   multitaskingLevel: 'single' | 'dual' | 'heavy';
+  /** 下钻内容：根据活动类型提供的细粒度信息 */
+  contentDrilldown: ContentDrilldown | null;
+}
+
+/** 截屏内容下钻信息 */
+export interface ContentDrilldown {
+  /** 编码类：正在编辑的文件名、语言、正在实现的功能描述 */
+  codingContext?: {
+    fileName: string;
+    language: string;
+    taskDescription: string;
+  };
+  /** 聊天类：对话对象/群名、讨论主题 */
+  chatContext?: {
+    chatTarget: string;
+    topic: string;
+  };
+  /** 浏览类：页面标题、主要内容摘要 */
+  browsingContext?: {
+    pageTitle: string;
+    contentSummary: string;
+    isWorkRelated: boolean;
+  };
+  /** 会议类：会议主题、参会方 */
+  meetingContext?: {
+    meetingTitle: string;
+    participants: string;
+  };
+  /** 文档类：文档标题、正在阅读/编写的内容 */
+  docsContext?: {
+    docTitle: string;
+    contentSummary: string;
+  };
+  /** 调试类：错误类型、错误信息摘要 */
+  debugContext?: {
+    errorType: string;
+    errorSummary: string;
+  };
 }
 
 /** Git 活动快照 */

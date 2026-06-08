@@ -75,8 +75,8 @@ export class ScreenshotService extends EventEmitter {
     try {
       // 1. 压缩到 480p JPEG
       await sharp(screenshotPath)
-        .resize(854, 480, { fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 50 })
+        .resize(1280, 720, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 60 })
         .toFile(compressedPath);
 
       // 2. 删除原图 PNG
@@ -122,20 +122,45 @@ export class ScreenshotService extends EventEmitter {
       messages: [
         {
           role: 'system',
-          content: `你是一个屏幕内容分析助手。分析用户的屏幕截图，输出结构化 JSON。
+          content: `你是一个屏幕内容分析助手。仔细观察截图中的每一个细节，输出结构化 JSON。
+
+重点：你必须深入识别屏幕上的具体内容，而不只是笼统描述。
+
 严格按以下 JSON 格式输出，不要输出其他内容：
 {
   "primaryActivity": "coding|reading_docs|browsing|chatting|meeting|designing|debugging|idle|entertainment|unknown",
-  "activityDetail": "简要描述用户在做什么（30字以内）",
+  "activityDetail": "简要描述用户在做什么（50字以内，要具体）",
   "projectName": "项目名或null",
   "contentCategory": "deep_work|shallow_work|communication|entertainment|unknown",
-  "browserContent": "浏览器内容摘要或null",
+  "browserContent": "浏览器页面内容摘要或null",
   "hasErrors": false,
   "errorContext": "错误描述或null",
   "isProductive": true,
   "engagementLevel": "high|medium|low",
-  "multitaskingLevel": "single|dual|heavy"
-}`
+  "multitaskingLevel": "single|dual|heavy",
+  "contentDrilldown": {
+    根据 primaryActivity 填写对应的一个字段：
+    
+    如果是 coding/debugging：
+    "codingContext": {"fileName": "当前编辑的文件名", "language": "编程语言", "taskDescription": "正在实现/修改什么功能（尽量具体）"}
+    
+    如果是 chatting：
+    "chatContext": {"chatTarget": "对话对象或群名", "topic": "讨论的主题内容"}
+    
+    如果是 browsing/entertainment：
+    "browsingContext": {"pageTitle": "页面标题", "contentSummary": "页面主要内容（50字以内）", "isWorkRelated": true/false}
+    
+    如果是 meeting：
+    "meetingContext": {"meetingTitle": "会议主题", "participants": "可见的参会人"}
+    
+    如果是 reading_docs：
+    "docsContext": {"docTitle": "文档标题", "contentSummary": "正在阅读的内容摘要"}
+    
+    如果是 idle/unknown/designing：可以不填或设为 null
+  }
+}
+
+注意：contentDrilldown 中只填写与 primaryActivity 对应的那一个字段即可。`
         },
         {
           role: 'user',
@@ -146,12 +171,12 @@ export class ScreenshotService extends EventEmitter {
             },
             {
               type: 'text',
-              text: '分析这张屏幕截图中用户正在做什么，输出 JSON。',
+              text: '仔细分析截图，识别具体内容（文件名、对话对象、网页标题等），输出 JSON。',
             },
           ],
         },
       ],
-      max_tokens: 500,
+      max_tokens: 800,
       temperature: 0.3,
     });
 
@@ -178,6 +203,7 @@ export class ScreenshotService extends EventEmitter {
         isProductive: parsed.isProductive !== false,
         engagementLevel: parsed.engagementLevel || 'medium',
         multitaskingLevel: parsed.multitaskingLevel || 'single',
+        contentDrilldown: parsed.contentDrilldown || null,
       };
     } catch {
       return {
@@ -192,6 +218,7 @@ export class ScreenshotService extends EventEmitter {
         isProductive: true,
         engagementLevel: 'medium',
         multitaskingLevel: 'single',
+        contentDrilldown: null,
       };
     }
   }

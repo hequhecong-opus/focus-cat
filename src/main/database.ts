@@ -5,7 +5,7 @@ import fs from 'fs';
 import { DailyReport, WorkModeStats, ScreenshotInsight, GitSnapshot } from '../shared/types';
 
 const DATA_DIR = path.join(os.homedir(), '.flowcoach');
-const DB_PATH = path.join(DATA_DIR, 'data.db');
+const DB_PATH = path.join(DATA_DIR, 'focuscat.db');
 
 let database: Database.Database | null = null;
 
@@ -129,7 +129,8 @@ function initializeSchema(db: Database.Database): void {
       error_context TEXT,
       is_productive INTEGER NOT NULL DEFAULT 1,
       engagement_level TEXT NOT NULL DEFAULT 'medium',
-      multitasking_level TEXT NOT NULL DEFAULT 'single'
+      multitasking_level TEXT NOT NULL DEFAULT 'single',
+      content_drilldown TEXT
     );
 
     CREATE TABLE IF NOT EXISTS git_snapshots (
@@ -300,13 +301,14 @@ export function insertClipboardEvent(
 export function insertScreenshotInsight(insight: ScreenshotInsight): void {
   const db = getDatabase();
   db.prepare(`INSERT INTO screenshot_insights
-    (timestamp, primary_activity, activity_detail, project_name, content_category, browser_content, has_errors, error_context, is_productive, engagement_level, multitasking_level)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    (timestamp, primary_activity, activity_detail, project_name, content_category, browser_content, has_errors, error_context, is_productive, engagement_level, multitasking_level, content_drilldown)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(
       insight.timestamp, insight.primaryActivity, insight.activityDetail,
       insight.projectName, insight.contentCategory, insight.browserContent,
       insight.hasErrors ? 1 : 0, insight.errorContext,
-      insight.isProductive ? 1 : 0, insight.engagementLevel, insight.multitaskingLevel
+      insight.isProductive ? 1 : 0, insight.engagementLevel, insight.multitaskingLevel,
+      insight.contentDrilldown ? JSON.stringify(insight.contentDrilldown) : null,
     );
 }
 
@@ -340,6 +342,7 @@ export function getScreenshotInsights(startTs: number, endTs: number): Screensho
     isProductive: r.is_productive === 1,
     engagementLevel: r.engagement_level,
     multitaskingLevel: r.multitasking_level,
+    contentDrilldown: r.content_drilldown ? JSON.parse(r.content_drilldown) : null,
   }));
 }
 

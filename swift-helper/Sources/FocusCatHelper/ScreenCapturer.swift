@@ -7,6 +7,7 @@ import CoreGraphics
 class ScreenCapturer {
     private let socketClient: SocketClient
     private let screenshotDir: String
+    private var isScreenLocked: Bool = false
 
     init(socketClient: SocketClient) {
         self.socketClient = socketClient
@@ -19,10 +20,36 @@ class ScreenCapturer {
             withIntermediateDirectories: true,
             attributes: nil
         )
+
+        // 监听锁屏/解锁事件
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(onScreenLocked),
+            name: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(onScreenUnlocked),
+            name: NSNotification.Name("com.apple.screenIsUnlocked"),
+            object: nil
+        )
+    }
+
+    @objc private func onScreenLocked() {
+        isScreenLocked = true
+    }
+
+    @objc private func onScreenUnlocked() {
+        isScreenLocked = false
     }
 
     /// 执行一次截屏，保存为 PNG，通过 socket 发回路径
     func capture() {
+        if isScreenLocked {
+            print("[ScreenCapturer] Skipping: screen locked")
+            return
+        }
         let timestamp = Int(Date().timeIntervalSince1970 * 1000)
         let filePath = "\(screenshotDir)/capture_\(timestamp).png"
 

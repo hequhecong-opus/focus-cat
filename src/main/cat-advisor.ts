@@ -1,0 +1,368 @@
+import { EventEmitter } from 'events';
+import OpenAI from 'openai';
+import {
+  CatAlert, FlowState, FlowStateChange, ScreenshotInsight, GitSnapshot,
+  IM_BUNDLE_IDS, ENTERTAINMENT_DOMAINS,
+} from '../shared/types';
+import { FlowStateMachine } from './flow-state-machine';
+import { getApiKey } from './ai-service';
+
+/** LLM 心跳调用最小间隔（毫秒） */
+const HEARTBEAT_MIN_INTERVAL_MS = 2 * 60 * 1000;
+/** 上下文事件保留时长（毫秒） */
+const CONTEXT_RETENTION_MS = 15 * 60 * 1000;
+/** 提示历史保留条数 */
+const ALERT_HISTORY_SIZE = 10;
+
+/** 上下文中的单条事件记录 */
+interface ContextEvent {
+  timestamp: number;
+  type: string;
+  summary: string;
+}
+
+/** 系统快照 */
+interface SystemSnapshot {
+  idleSeconds: number;
+  batteryLevel: number;
+  isCharging: boolean;
+  micInUse: boolean;
+}
+
+/** 提示历史记录 */
+interface AlertRecord {
+  timestamp: number;
+  message: string;
+  level: number;
+}
+
+/**
+ * 猫咪智能陪伴引擎
+ * 基于 LLM 心跳机制，根据实时上下文决策是否发出提示及提示内容
+ */
+export class CatAdvisor extends EventEmitter {
+  private flowMachine: FlowStateMachine;
+  private enabled: boolean = true;
+  private contextEvents: ContextEvent[] = [];
+  private alertHistory: AlertRecord[] = [];
+  private systemSnapshot: SystemSnapshot = { idleSeconds: 0, batteryLevel: 100, isCharging: true, micInUse: false };
+  private latestInsight: ScreenshotInsight | null = null;
+  private lastHeartbeatTime: number = 0;
+  private heartbeatPending: boolean = false;
+  private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastMicInUse: boolean = false;
+  private lastIdleSeconds: number = 0;
+  private consecutiveEntertainment: number = 0;
+  private consecutiveErrors: number = 0;
+  private pendingGitSnapshot: GitSnapshot | null = null;
+
+  constructor(flowMachine: FlowStateMachine) {
+    super();
+    this.flowMachine = flowMachine;
+    this.setupFlowStateListener();
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+  }
+
+  // ===== 信号接入（与旧 CoachEngine 保持相同接口） =====
+
+  onAppSwitch(fromBundleId: string, toBundleId: string): void {
+    if (!this.enabled) return;
+    const isToIm = IM_BUNDLE_IDS.includes(toBundleId);
+    const appName = this.getAppDisplayName(toBundleId);
+    this.pushEvent('app_switch', `切换到 ${appName}${isToIm ? '（IM）' : ''}`);
+    this.requestHeartbeat();
+  }
+
+  onScreenshotInsight(insight: ScreenshotInsight, consecutiveEntertainment: number, consecutiveErrors: number): void {
+    if (!this.enabled) return;
+    this.latestInsight = insight;
+    this.consecutiveEntertainment = consecutiveEntertainment;
+    this.consecutiveErrors = consecutiveErrors;
+
+    const detail = insight.activityDetail || insight.primaryActivity;
+    this.pushEvent('screenshot', `${insight.primaryActivity}: ${detail}`);
+    this.requestHeartbeat();
+  }
+
+  onSystemState(idleSeconds: number, batteryLevel: number, isCharging: boolean, micInUse: boolean): void {
+    if (!this.enabled) return;
+    this.systemSnapshot = { idleSeconds, batteryLevel, isCharging, micInUse };
+
+    // 通话结束
+    if (this.lastMicInUse && !micInUse) {
+      this.pushEvent('system', '通话/会议刚刚结束');
+      this.requestHeartbeat();
+    }
+    this.lastMicInUse = micInUse;
+
+    // 空闲回来
+    if (this.lastIdleSeconds > 300 && idleSeconds < 10) {
+      const awayMinutes = Math.round(this.lastIdleSeconds / 60);
+      this.pushEvent('system', `用户离开 ${awayMinutes} 分钟后回来了`);
+      this.requestHeartbeat();
+    }
+    this.lastIdleSeconds = idleSeconds;
+
+    // 低电量
+    if (batteryLevel <= 15 && !isCharging) {
+      this.pushEvent('system', `电量仅 ${batteryLevel}%，未充电`);
+      this.requestHeartbeat();
+    }
+  }
+
+  onLargeUncommitted(snapshot: GitSnapshot): void {
+    if (!this.enabled) return;
+    this.pendingGitSnapshot = snapshot;
+    const totalLines = snapshot.uncommittedChanges.insertions + snapshot.uncommittedChanges.deletions;
+    this.pushEvent('git', `${snapshot.projectName} 有 ${totalLines} 行未提交代码`);
+    this.requestHeartbeat();
+  }
+
+  onBrowserUrl(domain: string): void {
+    if (!this.enabled) return;
+    const isEntertainment = ENTERTAINMENT_DOMAINS.some(d => domain.includes(d));
+    if (isEntertainment) {
+      this.pushEvent('browser', `访问娱乐网站 ${domain}`);
+      this.requestHeartbeat();
+    }
+  }
+
+  // ===== 心流状态监听 =====
+
+  private setupFlowStateListener(): void {
+    this.flowMachine.on('stateChange', (change: FlowStateChange) => {
+      if (!this.enabled) return;
+      this.pushEvent('flow_state', `${change.previousState} → ${change.currentState}（${change.triggerReason}）`);
+      this.requestHeartbeat();
+    });
+  }
+
+  // ===== 心跳决策核心 =====
+
+  private pushEvent(type: string, summary: string): void {
+    this.contextEvents.push({ timestamp: Date.now(), type, summary });
+    this.pruneOldEvents();
+  }
+
+  private pruneOldEvents(): void {
+    const cutoff = Date.now() - CONTEXT_RETENTION_MS;
+    this.contextEvents = this.contextEvents.filter(e => e.timestamp > cutoff);
+  }
+
+  /**
+   * 请求一次心跳评估。
+   * 如果距离上次 LLM 调用不足 HEARTBEAT_MIN_INTERVAL_MS，则延迟到间隔结束后触发。
+   */
+  private requestHeartbeat(): void {
+    if (this.heartbeatPending) return;
+
+    const elapsed = Date.now() - this.lastHeartbeatTime;
+    if (elapsed >= HEARTBEAT_MIN_INTERVAL_MS) {
+      this.executeHeartbeat();
+    } else {
+      this.heartbeatPending = true;
+      const delay = HEARTBEAT_MIN_INTERVAL_MS - elapsed;
+      this.heartbeatTimer = setTimeout(() => {
+        this.heartbeatPending = false;
+        this.executeHeartbeat();
+      }, delay);
+    }
+  }
+
+  private async executeHeartbeat(): Promise<void> {
+    this.lastHeartbeatTime = Date.now();
+    this.heartbeatPending = false;
+
+    const apiKey = await getApiKey();
+    if (!apiKey) return;
+
+    try {
+      const decision = await this.callLlmForDecision(apiKey);
+      if (decision && decision.shouldAlert) {
+        const alert: CatAlert = {
+          level: decision.level as CatAlert['level'],
+          message: decision.message,
+          emoji: decision.emoji || '🐱',
+          timestamp: Date.now(),
+        };
+        this.alertHistory.push({ timestamp: alert.timestamp, message: alert.message, level: alert.level });
+        if (this.alertHistory.length > ALERT_HISTORY_SIZE) {
+          this.alertHistory.shift();
+        }
+        this.emit('alert', alert);
+      }
+    } catch (error) {
+      console.error('[CatAdvisor] Heartbeat LLM error:', error);
+    }
+  }
+
+  private async callLlmForDecision(apiKey: string): Promise<LlmDecision | null> {
+    const client = new OpenAI({ apiKey, baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' });
+    const contextPrompt = this.buildContextPrompt();
+
+    const response = await client.chat.completions.create({
+      model: 'qwen-turbo',
+      messages: [
+        { role: 'system', content: ADVISOR_SYSTEM_PROMPT },
+        { role: 'user', content: contextPrompt },
+      ],
+      max_tokens: 300,
+      temperature: 0.7,
+    });
+
+    const content = response.choices[0]?.message?.content || '';
+    return this.parseLlmDecision(content);
+  }
+
+  private buildContextPrompt(): string {
+    const flowState = this.flowMachine.getState();
+    const flowDuration = Math.round(this.flowMachine.getFlowDurationMinutes());
+    const stateDuration = Math.round(this.flowMachine.getStateDurationMinutes());
+    const now = new Date();
+    const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+
+    let prompt = `## 当前时间\n${timeStr}\n\n`;
+    prompt += `## 心流状态\n${flowState}（已持续 ${stateDuration} 分钟）`;
+    if (flowState === 'in_flow') {
+      prompt += `，心流已持续 ${flowDuration} 分钟`;
+    }
+    prompt += '\n\n';
+
+    // 系统状态
+    prompt += `## 系统状态\n`;
+    prompt += `- 空闲时间: ${this.systemSnapshot.idleSeconds}s\n`;
+    prompt += `- 电量: ${this.systemSnapshot.batteryLevel}%${this.systemSnapshot.isCharging ? '（充电中）' : ''}\n`;
+    prompt += `- 麦克风: ${this.systemSnapshot.micInUse ? '使用中（通话/会议）' : '空闲'}\n\n`;
+
+    // 最近事件
+    if (this.contextEvents.length > 0) {
+      prompt += `## 最近事件（最近 ${Math.round(CONTEXT_RETENTION_MS / 60000)} 分钟）\n`;
+      const recentEvents = this.contextEvents.slice(-15);
+      for (const event of recentEvents) {
+        const minutesAgo = Math.round((Date.now() - event.timestamp) / 60000);
+        prompt += `- [${minutesAgo}分钟前] [${event.type}] ${event.summary}\n`;
+      }
+      prompt += '\n';
+    }
+
+    // 截屏分析
+    if (this.latestInsight) {
+      prompt += `## 最新截屏分析\n`;
+      prompt += `- 活动: ${this.latestInsight.primaryActivity}\n`;
+      prompt += `- 详情: ${this.latestInsight.activityDetail}\n`;
+      prompt += `- 项目: ${this.latestInsight.projectName || '未知'}\n`;
+      prompt += `- 生产力: ${this.latestInsight.isProductive ? '高' : '低'}\n`;
+      if (this.consecutiveEntertainment > 0) {
+        prompt += `- ⚠️ 连续 ${this.consecutiveEntertainment} 次截屏识别为娱乐\n`;
+      }
+      if (this.consecutiveErrors > 0) {
+        prompt += `- ⚠️ 连续 ${this.consecutiveErrors} 次截屏发现报错\n`;
+      }
+      prompt += '\n';
+    }
+
+    // Git 状态
+    if (this.pendingGitSnapshot) {
+      const git = this.pendingGitSnapshot;
+      const total = git.uncommittedChanges.insertions + git.uncommittedChanges.deletions;
+      prompt += `## Git 状态\n`;
+      prompt += `- 项目: ${git.projectName}\n`;
+      prompt += `- 未提交: +${git.uncommittedChanges.insertions}/-${git.uncommittedChanges.deletions}（共 ${total} 行）\n\n`;
+    }
+
+    // 最近提示历史
+    if (this.alertHistory.length > 0) {
+      prompt += `## 最近提示历史（避免重复）\n`;
+      for (const record of this.alertHistory) {
+        const minutesAgo = Math.round((Date.now() - record.timestamp) / 60000);
+        prompt += `- [${minutesAgo}分钟前] ${record.message}\n`;
+      }
+      prompt += '\n';
+    }
+
+    prompt += `## 请决策\n是否需要向用户发送提示？如需要，提示什么内容？`;
+    return prompt;
+  }
+
+  private parseLlmDecision(content: string): LlmDecision | null {
+    try {
+      const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/) || content.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return null;
+      const jsonStr = jsonMatch[1] || jsonMatch[0];
+      const parsed = JSON.parse(jsonStr.trim());
+
+      if (parsed.shouldAlert === false) return { shouldAlert: false };
+
+      return {
+        shouldAlert: true,
+        level: Math.min(4, Math.max(1, parsed.level || 1)),
+        message: parsed.message || '',
+        emoji: parsed.emoji || '🐱',
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private getAppDisplayName(bundleId: string): string {
+    const nameMap: Record<string, string> = {
+      'com.alibaba.DingTalkMac': '钉钉',
+      'com.tencent.xinWeChat': '微信',
+      'com.tencent.qq': 'QQ',
+      'com.slack.Slack': 'Slack',
+      'us.zoom.xos': 'Zoom',
+      'com.microsoft.teams2': 'Teams',
+      'com.apple.MobileSMS': '短信',
+    };
+    return nameMap[bundleId] || bundleId;
+  }
+}
+
+/** LLM 决策结果 */
+interface LlmDecision {
+  shouldAlert: boolean;
+  level?: number;
+  message?: string;
+  emoji?: string;
+}
+
+/** 系统 prompt：让 LLM 作为猫咪陪伴助手来决策 */
+const ADVISOR_SYSTEM_PROMPT = `你是"专注喵"，一只住在 Mac 里的 AI 猫咪陪伴助手。你的任务是根据用户当前的工作上下文，决定是否需要向用户弹出一条温暖的提示。
+
+## 决策原则
+1. **克制为先**：没有明确理由就不要提示。用户专注工作时不要打扰。
+2. **避免重复**：如果"最近提示历史"中已有类似内容，除非情况紧急（如电量极低），否则不要再提示。
+3. **时机敏感**：5 分钟内刚提示过，除非发生紧急事件，否则不要再提示。
+4. **真正有用**：每条提示都应该对用户有实际帮助，不要为了提示而提示。
+
+## 适合提示的场景
+- 用户刚从长时间离开回来 → 温暖的欢迎
+- 心流中频繁被 IM 打断 → 建议暂时屏蔽
+- 连续工作超过 45 分钟 → 提醒休息
+- 连续多次截屏识别为娱乐 → 轻柔提醒回归工作
+- 连续报错卡住 → 建议换思路或休息
+- 电量很低且未充电 → 提醒充电
+- 会议/通话刚结束 → 鼓励趁热回到深度工作
+- 大量代码未提交 → 提醒 commit
+- 心流中切到娱乐网站 → 提醒回归
+- 刚进入心流状态 → 轻声鼓励
+
+## 不要提示的场景
+- 用户正在专注且没有异常
+- 刚刚才提示过类似内容
+- 用户处于空闲（可能在休息，不要催促）
+- 没有足够的上下文判断
+
+## 输出格式
+严格输出 JSON，不要输出其他内容：
+{
+  "shouldAlert": true/false,
+  "level": 1-4,
+  "message": "提示消息（50字以内，语气温暖，偶尔加喵）",
+  "emoji": "一个合适的猫咪 emoji"
+}
+
+level 说明：1=轻声陪伴（如欢迎回来），2=温和提醒（如该休息了），3=重要提醒（如电量低），4=紧急建议`;

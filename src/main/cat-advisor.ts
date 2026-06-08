@@ -9,6 +9,8 @@ import { getApiKey } from './ai-service';
 
 /** LLM 心跳调用最小间隔（毫秒） */
 const HEARTBEAT_MIN_INTERVAL_MS = 2 * 60 * 1000;
+/** 定时心跳兜底间隔（毫秒），无论是否有事件都会触发 */
+const PERIODIC_HEARTBEAT_MS = 5 * 60 * 1000;
 /** 上下文事件保留时长（毫秒） */
 const CONTEXT_RETENTION_MS = 15 * 60 * 1000;
 /** 提示历史保留条数 */
@@ -55,11 +57,13 @@ export class CatAdvisor extends EventEmitter {
   private consecutiveEntertainment: number = 0;
   private consecutiveErrors: number = 0;
   private pendingGitSnapshot: GitSnapshot | null = null;
+  private periodicTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(flowMachine: FlowStateMachine) {
     super();
     this.flowMachine = flowMachine;
     this.setupFlowStateListener();
+    this.startPeriodicHeartbeat();
   }
 
   setEnabled(enabled: boolean): void {
@@ -72,7 +76,21 @@ export class CatAdvisor extends EventEmitter {
       clearTimeout(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    if (this.periodicTimer) {
+      clearInterval(this.periodicTimer);
+      this.periodicTimer = null;
+    }
     this.heartbeatPending = false;
+  }
+
+  /** 兜底定时心跳：每 5 分钟无论是否有事件都触发一次评估 */
+  private startPeriodicHeartbeat(): void {
+    this.periodicTimer = setInterval(() => {
+      if (!this.enabled) return;
+      console.log('[CatAdvisor] Periodic heartbeat triggered');
+      this.pushEvent('periodic', '定时心跳');
+      this.requestHeartbeat();
+    }, PERIODIC_HEARTBEAT_MS);
   }
 
   // ===== 信号接入 =====

@@ -20,13 +20,13 @@ export class GitTracker extends EventEmitter {
   private lastCommitHashes: Map<string, string> = new Map();
 
   start(): void {
-    this.discoverProjectsInCommonDirs();
+    this.discoverRecentlyActiveProjects();
     this.timer = setInterval(() => this.scanAll(), SCAN_INTERVAL_MS);
-    console.log(`[GitTracker] Started, tracking ${this.trackedProjects.size} projects`);
+    console.log(`[GitTracker] Started, tracking ${this.trackedProjects.size} recently-active projects`);
   }
 
-  /** 启动时主动扫描常见开发目录，自动发现 Git 项目 */
-  private discoverProjectsInCommonDirs(): void {
+  /** 启动时扫描常见目录，只追踪近 7 天有 git 活动的项目 */
+  private discoverRecentlyActiveProjects(): void {
     const homeDir = os.homedir();
     const commonDirs = [
       path.join(homeDir, 'IdeaProjects'),
@@ -35,6 +35,7 @@ export class GitTracker extends EventEmitter {
       path.join(homeDir, 'workspace'),
       path.join(homeDir, 'code'),
     ];
+    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
 
     for (const parentDir of commonDirs) {
       if (!fs.existsSync(parentDir)) continue;
@@ -43,11 +44,18 @@ export class GitTracker extends EventEmitter {
         for (const entry of entries) {
           if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
           const projectPath = path.join(parentDir, entry.name);
-          const gitRoot = this.findGitRoot(projectPath);
-          if (gitRoot && !this.trackedProjects.has(gitRoot)) {
-            this.trackedProjects.add(gitRoot);
-            console.log(`[GitTracker] Auto-discovered: ${gitRoot}`);
-          }
+          const gitDir = path.join(projectPath, '.git');
+          if (!fs.existsSync(gitDir)) continue;
+
+          // 用 .git/index 的修改时间判断近期是否活跃
+          const indexFile = path.join(gitDir, 'index');
+          try {
+            const stat = fs.statSync(indexFile);
+            if (stat.mtimeMs < sevenDaysAgo) continue;
+          } catch { continue; }
+
+          this.trackedProjects.add(projectPath);
+          console.log(`[GitTracker] Auto-discovered (recent): ${entry.name}`);
         }
       } catch { /* 目录不可读则跳过 */ }
     }
@@ -117,17 +125,38 @@ export class GitTracker extends EventEmitter {
       }
     }
 
-    // VS Code 格式："filename — project-name"，尝试在常见位置找这个项目
+    // IDE 项目名提取：从标题中提取项目名，在常见目录下查找
+    // IntelliJ: "project-name – filename.ext" 或 "project-name – filename.ext [path]"
+    // VS Code:  "filename — project-name"
+    const commonParentDirs = [
+      homeDir + '/IdeaProjects', homeDir + '/Projects', homeDir + '/Developer',
+      homeDir + '/workspace', homeDir + '/code',
+    ];
+
+    let projectNameCandidate: string | null = null;
+
+    // IntelliJ 系列 (IDEA, PyCharm, WebStorm, GoLand, CLion 等)
+    const isJetBrains = bundleId.includes('jetbrains') || bundleId.includes('intellij');
+    if (isJetBrains) {
+      // 标题格式: "project-name – filename" 或 "project-name"
+      const dashMatch = title.match(/^(.+?)\s*[–—]\s*/);
+      projectNameCandidate = dashMatch ? dashMatch[1].trim() : title.trim();
+    }
+
+    // VS Code: "filename — project-name"
     if (bundleId === 'com.microsoft.VSCode') {
       const dashMatch = title.match(/—\s*(.+?)(?:\s*\[|$)/);
       if (dashMatch) {
-        const projectName = dashMatch[1].trim();
-        for (const parentDir of [homeDir + '/IdeaProjects', homeDir + '/Projects', homeDir + '/Developer', homeDir + '/workspace', homeDir + '/code']) {
-          const fullPath = path.join(parentDir, projectName);
-          if (fs.existsSync(fullPath)) {
-            paths.push(fullPath);
-            break;
-          }
+        projectNameCandidate = dashMatch[1].trim();
+      }
+    }
+
+    if (projectNameCandidate && projectNameCandidate.length > 1) {
+      for (const parentDir of commonParentDirs) {
+        const fullPath = path.join(parentDir, projectNameCandidate);
+        if (fs.existsSync(fullPath)) {
+          paths.push(fullPath);
+          break;
         }
       }
     }

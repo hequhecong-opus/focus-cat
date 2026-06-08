@@ -96,7 +96,7 @@ export class ScreenshotService extends EventEmitter {
       // 6. 更新连续计数器
       this.updateConsecutiveCounters(insight);
 
-      // 7. 发出事件供教练引擎消费
+      // 7. 发出事件供猫咪陪伴引擎消费
       this.emit('insight', insight);
 
       // 8. 清理过期截屏

@@ -4,7 +4,8 @@ import os from 'os';
 import fs from 'fs';
 import { DailyReport, WorkModeStats, ScreenshotInsight, GitSnapshot } from '../shared/types';
 
-const DATA_DIR = path.join(os.homedir(), '.flowcoach');
+const DATA_DIR = path.join(os.homedir(), '.focuscat');
+const LEGACY_DATA_DIR = path.join(os.homedir(), '.flowcoach');
 const DB_PATH = path.join(DATA_DIR, 'focuscat.db');
 
 let database: Database.Database | null = null;
@@ -13,8 +14,34 @@ export function getDataDir(): string {
   return DATA_DIR;
 }
 
+/** 将旧目录 .flowcoach 迁移到 .focuscat（保留数据，清理废弃文件） */
+function migrateFromLegacyDir(): void {
+  if (!fs.existsSync(LEGACY_DATA_DIR)) return;
+  if (fs.existsSync(DATA_DIR)) {
+    // 新目录已存在，只清理旧目录
+    try { fs.rmSync(LEGACY_DATA_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
+    return;
+  }
+  try {
+    // 先删除旧目录中的废弃文件
+    const legacyDataDb = path.join(LEGACY_DATA_DIR, 'data.db');
+    const legacyScreenshots = path.join(LEGACY_DATA_DIR, 'screenshots');
+    for (const obsolete of [legacyDataDb, `${legacyDataDb}-shm`, `${legacyDataDb}-wal`]) {
+      if (fs.existsSync(obsolete)) fs.unlinkSync(obsolete);
+    }
+    if (fs.existsSync(legacyScreenshots)) fs.rmSync(legacyScreenshots, { recursive: true, force: true });
+    // 整个目录重命名
+    fs.renameSync(LEGACY_DATA_DIR, DATA_DIR);
+    console.log('[Database] Migrated .flowcoach → .focuscat');
+  } catch (error) {
+    console.error('[Database] Migration failed, will create fresh dir:', error);
+  }
+}
+
 export function getDatabase(): Database.Database {
   if (database) return database;
+
+  migrateFromLegacyDir();
 
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });

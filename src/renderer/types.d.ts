@@ -11,7 +11,7 @@ interface FocusCatApi {
   getRecentReports: (limit?: number) => Promise<DailyReport[]>;
   generateReportNow: () => Promise<boolean>;
   getFlowState: () => Promise<{ state: FlowState; durationMinutes: number; flowDurationMinutes: number }>;
-  setCoachEnabled: (enabled: boolean) => Promise<boolean>;
+  setAdvisorEnabled: (enabled: boolean) => Promise<boolean>;
   onNavigate: (callback: (page: string) => void) => void;
 }
 

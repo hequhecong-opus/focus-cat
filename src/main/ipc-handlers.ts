@@ -63,9 +63,9 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
     };
   });
 
-  // 教练开关
-  ipcMain.handle('coach:set-enabled', (_event, enabled: boolean) => {
-    collector.getCoachEngine().setEnabled(enabled);
+  // 猫咪提示开关
+  ipcMain.handle('advisor:set-enabled', (_event, enabled: boolean) => {
+    collector.getAdvisor().setEnabled(enabled);
     return true;
   });
 }

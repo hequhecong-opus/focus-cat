@@ -182,13 +182,12 @@ export interface DailyReport {
   flowInterruptions: number;
 }
 
-/** 教练提醒 */
-export interface CoachAlert {
+/** 猫咪提示 */
+export interface CatAlert {
   level: 1 | 2 | 3 | 4;
   message: string;
   emoji: string;
   timestamp: number;
-  cooldownMinutes: number;
 }
 
 /** 应用设置 */
@@ -198,7 +197,7 @@ export interface AppSettings {
   screenshotIntervalMinutes: number;
   dailyTokenLimit: number;
   launchAtLogin: boolean;
-  coachEnabled: boolean;
+  advisorEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
 }

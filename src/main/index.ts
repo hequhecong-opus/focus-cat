@@ -5,7 +5,7 @@ import { ReportScheduler } from './report-scheduler';
 import { registerIpcHandlers } from './ipc-handlers';
 import { getApiKey } from './ai-service';
 import { getDatabase, closeDatabase } from './database';
-import { CoachAlert, FlowState } from '../shared/types';
+import { CatAlert, FlowState } from '../shared/types';
 
 let tray: Tray | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -39,9 +39,9 @@ app.whenReady().then(async () => {
   // 启动采集
   await collector.start();
 
-  // 设置教练提醒处理
+  // 设置猫咪提示处理
   collector.setAlertHandler((alert) => {
-    showCoachNotification(alert);
+    showCatNotification(alert);
     updateTrayIcon(collector!.getFlowMachine().getState());
   });
 
@@ -152,7 +152,7 @@ function updateTrayMenu(): void {
       type: 'checkbox',
       checked: false,
       click: (menuItem) => {
-        collector?.getCoachEngine().setEnabled(!menuItem.checked);
+        collector?.getAdvisor().setEnabled(!menuItem.checked);
       },
     },
     { type: 'separator' },
@@ -225,7 +225,7 @@ function createMainWindow(page: string): void {
   });
 }
 
-function showCoachNotification(alert: CoachAlert): void {
+function showCatNotification(alert: CatAlert): void {
   if (!Notification.isSupported()) return;
 
   const notification = new Notification({

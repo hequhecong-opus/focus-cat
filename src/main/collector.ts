@@ -1,6 +1,6 @@
 import { HelperBridge } from './helper-bridge';
 import { FlowStateMachine } from './flow-state-machine';
-import { CoachEngine } from './coach-engine';
+import { CatAdvisor } from './cat-advisor';
 import { ScreenshotService } from './screenshot-service';
 import { GitTracker } from './git-tracker';
 import {
@@ -11,35 +11,35 @@ import {
 import {
   WindowFocusEvent, KeyboardRhythmEvent, AppSwitchEvent,
   MouseActivityEvent, BrowserUrlEvent, SystemStateEvent,
-  ScreenLockEvent, ClipboardFlowEvent, CoachAlert, ScreenshotInsight, GitSnapshot,
+  ScreenLockEvent, ClipboardFlowEvent, CatAlert, ScreenshotInsight, GitSnapshot,
 } from '../shared/types';
 
 /**
  * 数据采集管理器
- * 协调所有信号源：HelperBridge + ScreenshotService + GitTracker → FlowStateMachine + CoachEngine
+ * 协调所有信号源：HelperBridge + ScreenshotService + GitTracker → FlowStateMachine + CatAdvisor
  */
 export class Collector {
   private helperBridge: HelperBridge;
   private flowMachine: FlowStateMachine;
-  private coachEngine: CoachEngine;
+  private advisor: CatAdvisor;
   private screenshotService: ScreenshotService;
   private gitTracker: GitTracker;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
-  private onAlert: ((alert: CoachAlert) => void) | null = null;
+  private onAlert: ((alert: CatAlert) => void) | null = null;
 
   constructor() {
     this.helperBridge = new HelperBridge();
     this.flowMachine = new FlowStateMachine();
-    this.coachEngine = new CoachEngine(this.flowMachine);
+    this.advisor = new CatAdvisor(this.flowMachine);
     this.screenshotService = new ScreenshotService();
     this.gitTracker = new GitTracker();
   }
 
   getFlowMachine(): FlowStateMachine { return this.flowMachine; }
-  getCoachEngine(): CoachEngine { return this.coachEngine; }
+  getAdvisor(): CatAdvisor { return this.advisor; }
   getScreenshotService(): ScreenshotService { return this.screenshotService; }
 
-  setAlertHandler(handler: (alert: CoachAlert) => void): void {
+  setAlertHandler(handler: (alert: CatAlert) => void): void {
     this.onAlert = handler;
   }
 
@@ -47,7 +47,7 @@ export class Collector {
     this.setupHelperEvents();
     this.setupScreenshotEvents();
     this.setupGitEvents();
-    this.setupCoachAlerts();
+    this.setupAdvisorAlerts();
 
     await this.helperBridge.start();
     this.screenshotService.start();
@@ -61,6 +61,7 @@ export class Collector {
     this.helperBridge.stop();
     this.screenshotService.stop();
     this.gitTracker.stop();
+    this.advisor.stop();
     if (this.tickInterval) {
       clearInterval(this.tickInterval);
       this.tickInterval = null;
@@ -85,7 +86,7 @@ export class Collector {
 
     this.helperBridge.on('app_switch', (event: AppSwitchEvent) => {
       insertAppSwitchEvent(event.timestamp, event.fromApp, event.toApp, event.fromBundleId, event.toBundleId);
-      this.coachEngine.onAppSwitch(event.fromBundleId, event.toBundleId);
+      this.advisor.onAppSwitch(event.fromBundleId, event.toBundleId);
     });
 
     this.helperBridge.on('mouse_activity', (event: MouseActivityEvent) => {
@@ -94,13 +95,13 @@ export class Collector {
 
     this.helperBridge.on('browser_url', (event: BrowserUrlEvent) => {
       insertBrowserUrlEvent(event.timestamp, event.url, event.domain, event.browserApp, event.browserBundleId);
-      this.coachEngine.onBrowserUrl(event.domain);
+      this.advisor.onBrowserUrl(event.domain);
     });
 
     this.helperBridge.on('system_state', (event: SystemStateEvent) => {
       insertSystemEvent(event.timestamp, event.idleSeconds, event.screenCount, event.batteryLevel, event.isCharging, event.micInUse);
       this.screenshotService.setIdleSeconds(event.idleSeconds);
-      this.coachEngine.onSystemState(event.idleSeconds, event.batteryLevel, event.isCharging, event.micInUse);
+      this.advisor.onSystemState(event.idleSeconds, event.batteryLevel, event.isCharging, event.micInUse);
     });
 
     this.helperBridge.on('screen_lock', (event: ScreenLockEvent) => {
@@ -121,7 +122,7 @@ export class Collector {
 
   private setupScreenshotEvents(): void {
     this.screenshotService.on('insight', (insight: ScreenshotInsight) => {
-      this.coachEngine.onScreenshotInsight(
+      this.advisor.onScreenshotInsight(
         insight,
         this.screenshotService.getConsecutiveEntertainmentCount(),
         this.screenshotService.getConsecutiveErrorCount(),
@@ -133,15 +134,15 @@ export class Collector {
 
   private setupGitEvents(): void {
     this.gitTracker.on('large_uncommitted', (snapshot: GitSnapshot) => {
-      this.coachEngine.onLargeUncommitted(snapshot);
+      this.advisor.onLargeUncommitted(snapshot);
     });
   }
 
-  // ===== 教练提醒输出 =====
+  // ===== 猫咪提示输出 =====
 
-  private setupCoachAlerts(): void {
-    this.coachEngine.on('alert', (alert: CoachAlert) => {
-      console.log(`[CoachAlert] ${alert.emoji} Level ${alert.level}: ${alert.message}`);
+  private setupAdvisorAlerts(): void {
+    this.advisor.on('alert', (alert: CatAlert) => {
+      console.log(`[CatAlert] ${alert.emoji} Level ${alert.level}: ${alert.message}`);
       if (this.onAlert) {
         this.onAlert(alert);
       }

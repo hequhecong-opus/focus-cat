@@ -19,8 +19,8 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 心流状态
   getFlowState: () => ipcRenderer.invoke('flow:state'),
 
-  // 教练开关
-  setCoachEnabled: (enabled: boolean) => ipcRenderer.invoke('coach:set-enabled', enabled),
+  // 猫咪提示开关
+  setAdvisorEnabled: (enabled: boolean) => ipcRenderer.invoke('advisor:set-enabled', enabled),
 
   // 导航事件监听
   onNavigate: (callback: (page: string) => void) => {

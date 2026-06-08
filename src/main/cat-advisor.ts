@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import OpenAI from 'openai';
 import {
-  CatAlert, FlowState, FlowStateChange, ScreenshotInsight, GitSnapshot,
+  CatAlert, FlowStateChange, ScreenshotInsight, GitSnapshot,
   IM_BUNDLE_IDS, ENTERTAINMENT_DOMAINS,
 } from '../shared/types';
 import { FlowStateMachine } from './flow-state-machine';
@@ -66,9 +66,18 @@ export class CatAdvisor extends EventEmitter {
     this.enabled = enabled;
   }
 
-  // ===== 信号接入（与旧 CoachEngine 保持相同接口） =====
+  /** 清理定时器（应用退出时调用） */
+  stop(): void {
+    if (this.heartbeatTimer) {
+      clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    this.heartbeatPending = false;
+  }
 
-  onAppSwitch(fromBundleId: string, toBundleId: string): void {
+  // ===== 信号接入 =====
+
+  onAppSwitch(_fromBundleId: string, toBundleId: string): void {
     if (!this.enabled) return;
     const isToIm = IM_BUNDLE_IDS.includes(toBundleId);
     const appName = this.getAppDisplayName(toBundleId);
@@ -177,26 +186,79 @@ export class CatAdvisor extends EventEmitter {
     this.heartbeatPending = false;
 
     const apiKey = await getApiKey();
-    if (!apiKey) return;
+    const decision = apiKey
+      ? await this.callLlmForDecisionSafe(apiKey)
+      : this.evaluateLocalFallback();
 
-    try {
-      const decision = await this.callLlmForDecision(apiKey);
-      if (decision && decision.shouldAlert) {
-        const alert: CatAlert = {
-          level: decision.level as CatAlert['level'],
-          message: decision.message,
-          emoji: decision.emoji || '🐱',
-          timestamp: Date.now(),
-        };
-        this.alertHistory.push({ timestamp: alert.timestamp, message: alert.message, level: alert.level });
-        if (this.alertHistory.length > ALERT_HISTORY_SIZE) {
-          this.alertHistory.shift();
-        }
-        this.emit('alert', alert);
+    if (decision && decision.shouldAlert && decision.message) {
+      const alert: CatAlert = {
+        level: (decision.level || 1) as CatAlert['level'],
+        message: decision.message,
+        emoji: decision.emoji || '🐱',
+        timestamp: Date.now(),
+      };
+      this.alertHistory.push({ timestamp: alert.timestamp, message: alert.message, level: alert.level });
+      if (this.alertHistory.length > ALERT_HISTORY_SIZE) {
+        this.alertHistory.shift();
       }
+      this.emit('alert', alert);
+    }
+  }
+
+  /** LLM 调用的安全包装，出错时静默返回 null */
+  private async callLlmForDecisionSafe(apiKey: string): Promise<LlmDecision | null> {
+    try {
+      return await this.callLlmForDecision(apiKey);
     } catch (error) {
       console.error('[CatAdvisor] Heartbeat LLM error:', error);
+      return null;
     }
+  }
+
+  /**
+   * 无 API Key 时的本地降级规则。
+   * 仅覆盖最关键的几个场景，保证基本可用。
+   */
+  private evaluateLocalFallback(): LlmDecision | null {
+    const recentAlertTimestamps = this.alertHistory.map(a => a.timestamp);
+    const lastAlertAge = recentAlertTimestamps.length > 0
+      ? Date.now() - Math.max(...recentAlertTimestamps)
+      : Infinity;
+
+    // 5 分钟内提示过则跳过（非紧急）
+    const tooRecent = lastAlertAge < 5 * 60 * 1000;
+
+    // 低电量（紧急，不受频率限制）
+    if (this.systemSnapshot.batteryLevel <= 15 && !this.systemSnapshot.isCharging) {
+      return { shouldAlert: true, level: 3, message: `电量只有 ${this.systemSnapshot.batteryLevel}% 了喵，快充电！🔋`, emoji: '⚡' };
+    }
+
+    if (tooRecent) return null;
+
+    // 用户离开后回来
+    const welcomeBackEvent = this.contextEvents.find(
+      e => e.type === 'system' && e.summary.includes('回来了') && Date.now() - e.timestamp < 60_000,
+    );
+    if (welcomeBackEvent) {
+      return { shouldAlert: true, level: 1, message: '欢迎回来喵~ 精神焕发了吧？', emoji: '😸' };
+    }
+
+    // 连续娱乐
+    if (this.consecutiveEntertainment >= 3) {
+      return { shouldAlert: true, level: 2, message: '喵~ 休息够了吗？该回来工作啦~', emoji: '😼' };
+    }
+
+    // 连续报错
+    if (this.consecutiveErrors >= 5) {
+      return { shouldAlert: true, level: 2, message: '卡住了喵？试试换个思路，或者休息一下~', emoji: '🤔' };
+    }
+
+    // 长时间工作
+    if (this.flowMachine.getState() === 'in_flow' && this.flowMachine.getFlowDurationMinutes() >= 45) {
+      return { shouldAlert: true, level: 2, message: `已经连续工作 ${Math.round(this.flowMachine.getFlowDurationMinutes())} 分钟了喵~ 休息一下吧~`, emoji: '😸' };
+    }
+
+    return null;
   }
 
   private async callLlmForDecision(apiKey: string): Promise<LlmDecision | null> {

@@ -9,7 +9,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [newApiKey, setNewApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
-  const [coachEnabled, setCoachEnabled] = useState(true);
+  const [advisorEnabled, setAdvisorEnabled] = useState(true);
 
   useEffect(() => {
     loadSettings();
@@ -52,10 +52,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     setMessage('API Key 已删除');
   };
 
-  const handleToggleCoach = async () => {
-    const newValue = !coachEnabled;
-    setCoachEnabled(newValue);
-    await window.focusCatApi.setCoachEnabled(newValue);
+  const handleToggleAdvisor = async () => {
+    const newValue = !advisorEnabled;
+    setAdvisorEnabled(newValue);
+    await window.focusCatApi.setAdvisorEnabled(newValue);
   };
 
   return (
@@ -113,7 +113,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             <div className="setting-desc">心流被打断时猫咪会轻轻喵你</div>
           </div>
           <label className="toggle-switch">
-            <input type="checkbox" checked={coachEnabled} onChange={handleToggleCoach} />
+            <input type="checkbox" checked={advisorEnabled} onChange={handleToggleAdvisor} />
             <span className="toggle-slider" />
           </label>
         </div>

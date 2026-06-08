@@ -140,8 +140,8 @@ export interface GitSnapshot {
 
 /** Helper 发送的统一消息格式 */
 export interface HelperMessage {
-  type: 'window_focus' | 'keyboard_rhythm' | 'app_switch' | 'mouse_activity' | 'browser_url' | 'system_state' | 'screen_lock' | 'clipboard_flow' | 'screenshot_ready';
-  payload: WindowFocusEvent | KeyboardRhythmEvent | AppSwitchEvent | MouseActivityEvent | BrowserUrlEvent | SystemStateEvent | ScreenLockEvent | ClipboardFlowEvent | { timestamp: number; filePath: string; error?: string };
+  type: 'window_focus' | 'keyboard_rhythm' | 'app_switch' | 'mouse_activity' | 'browser_url' | 'system_state' | 'screen_lock' | 'clipboard_flow' | 'screenshot_ready' | 'screenshot_skipped';
+  payload: WindowFocusEvent | KeyboardRhythmEvent | AppSwitchEvent | MouseActivityEvent | BrowserUrlEvent | SystemStateEvent | ScreenLockEvent | ClipboardFlowEvent | { timestamp: number; filePath: string; error?: string } | { timestamp: number; reason: string };
 }
 
 /** 工作模式分类 */

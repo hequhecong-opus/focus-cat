@@ -116,6 +116,11 @@ export class Collector {
     this.helperBridge.on('screenshot_ready', (payload: { timestamp: number; filePath: string; error?: string }) => {
       this.screenshotService.onScreenshotReady(payload);
     });
+
+    // 截屏被黑名单拦截
+    this.helperBridge.on('screenshot_skipped', (payload: { timestamp: number; reason: string }) => {
+      console.log(`[Collector] Screenshot skipped: ${payload.reason}`);
+    });
   }
 
   // ===== 截屏理解事件 =====

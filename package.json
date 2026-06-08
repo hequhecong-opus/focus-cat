@@ -6,7 +6,7 @@
   "scripts": {
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "webpack --config webpack.renderer.config.js",
-    "build:swift": "mkdir -p resources && cd swift-helper && swiftc -O -o ../resources/FocusCatHelper Sources/FocusCatHelper/main.swift Sources/FocusCatHelper/SocketServer.swift Sources/FocusCatHelper/WindowMonitor.swift Sources/FocusCatHelper/KeyboardMonitor.swift Sources/FocusCatHelper/MouseMonitor.swift Sources/FocusCatHelper/SystemMonitor.swift Sources/FocusCatHelper/BrowserMonitor.swift Sources/FocusCatHelper/ClipboardMonitor.swift -framework Cocoa -framework CoreGraphics -framework IOKit -framework CoreAudio -framework ApplicationServices 2>&1",
+    "build:swift": "mkdir -p resources && cd swift-helper && swiftc -O -o ../resources/FocusCatHelper Sources/FocusCatHelper/main.swift Sources/FocusCatHelper/SocketServer.swift Sources/FocusCatHelper/WindowMonitor.swift Sources/FocusCatHelper/KeyboardMonitor.swift Sources/FocusCatHelper/MouseMonitor.swift Sources/FocusCatHelper/SystemMonitor.swift Sources/FocusCatHelper/BrowserMonitor.swift Sources/FocusCatHelper/ClipboardMonitor.swift Sources/FocusCatHelper/ScreenCapturer.swift -framework Cocoa -framework CoreGraphics -framework IOKit -framework CoreAudio -framework ApplicationServices 2>&1",
     "build": "npm run build:main && npm run build:renderer",
     "start": "npm run build && electron .",
     "dev": "concurrently \"tsc -p tsconfig.main.json -w\" \"webpack --config webpack.renderer.config.js -w\" \"electron .\"",

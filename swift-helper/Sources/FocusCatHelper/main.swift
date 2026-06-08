@@ -24,6 +24,7 @@ let mouseMonitor = MouseMonitor(socketClient: socketClient)
 let systemMonitor = SystemMonitor(socketClient: socketClient)
 let browserMonitor = BrowserMonitor(socketClient: socketClient)
 let clipboardMonitor = ClipboardMonitor(socketClient: socketClient)
+let screenCapturer = ScreenCapturer(socketClient: socketClient)
 
 // 启动所有监控
 windowMonitor.start()
@@ -33,7 +34,15 @@ systemMonitor.start()
 browserMonitor.start()
 clipboardMonitor.start()
 
-print("[FocusCatHelper] All monitors started (window, keyboard, mouse, system, browser, clipboard)")
+// 定时截屏（每 60 秒）
+let screenshotTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+screenshotTimer.schedule(deadline: .now() + 10.0, repeating: 60.0)
+screenshotTimer.setEventHandler {
+    screenCapturer.capture()
+}
+screenshotTimer.resume()
+
+print("[FocusCatHelper] All monitors started (window, keyboard, mouse, system, browser, clipboard, screenshot)")
 
 // 注册退出信号处理
 func shutdownAll() {

@@ -110,6 +110,11 @@ export class Collector {
     this.helperBridge.on('clipboard_flow', (event: ClipboardFlowEvent) => {
       insertClipboardEvent(event.timestamp, event.sourceApp, event.sourceBundleId, event.contentType, event.contentLength);
     });
+
+    // Swift Helper 截屏完成后触发
+    this.helperBridge.on('screenshot_ready', (payload: { timestamp: number; filePath: string; error?: string }) => {
+      this.screenshotService.onScreenshotReady(payload);
+    });
   }
 
   // ===== 截屏理解事件 =====

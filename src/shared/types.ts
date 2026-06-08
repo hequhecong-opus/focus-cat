@@ -1,0 +1,236 @@
+/** 窗口焦点事件 */
+export interface WindowFocusEvent {
+  timestamp: number;
+  appName: string;
+  windowTitle: string;
+  bundleId: string;
+}
+
+/** 键盘节奏事件 */
+export interface KeyboardRhythmEvent {
+  timestamp: number;
+  keyCount: number;
+  intervalMs: number;
+}
+
+/** App 切换事件 */
+export interface AppSwitchEvent {
+  timestamp: number;
+  fromApp: string;
+  toApp: string;
+  fromBundleId: string;
+  toBundleId: string;
+}
+
+/** 鼠标行为事件（10 秒汇总） */
+export interface MouseActivityEvent {
+  timestamp: number;
+  movePixels: number;
+  moveCount: number;
+  clickCount: number;
+  scrollDeltaY: number;
+}
+
+/** 浏览器 URL 事件 */
+export interface BrowserUrlEvent {
+  timestamp: number;
+  url: string;
+  domain: string;
+  browserApp: string;
+  browserBundleId: string;
+}
+
+/** 系统状态事件（30 秒采集） */
+export interface SystemStateEvent {
+  timestamp: number;
+  idleSeconds: number;
+  screenCount: number;
+  batteryLevel: number;
+  isCharging: boolean;
+  micInUse: boolean;
+}
+
+/** 锁屏/解锁事件 */
+export interface ScreenLockEvent {
+  timestamp: number;
+  isLocked: boolean;
+}
+
+/** 剪贴板流向事件 */
+export interface ClipboardFlowEvent {
+  timestamp: number;
+  sourceApp: string;
+  sourceBundleId: string;
+  contentType: 'text' | 'image' | 'file' | 'other';
+  contentLength: number;
+}
+
+/** 截屏 VLM 理解结果 */
+export interface ScreenshotInsight {
+  timestamp: number;
+  primaryActivity: 'coding' | 'reading_docs' | 'browsing' | 'chatting' | 'meeting' | 'designing' | 'debugging' | 'idle' | 'entertainment' | 'unknown';
+  activityDetail: string;
+  projectName: string | null;
+  contentCategory: WorkMode | 'entertainment' | 'unknown';
+  browserContent: string | null;
+  hasErrors: boolean;
+  errorContext: string | null;
+  isProductive: boolean;
+  engagementLevel: 'high' | 'medium' | 'low';
+  multitaskingLevel: 'single' | 'dual' | 'heavy';
+}
+
+/** Git 活动快照 */
+export interface GitSnapshot {
+  timestamp: number;
+  projectPath: string;
+  projectName: string;
+  currentBranch: string;
+  recentCommits: Array<{
+    hash: string;
+    message: string;
+    timestamp: number;
+    insertions: number;
+    deletions: number;
+  }>;
+  uncommittedChanges: {
+    changedFiles: number;
+    insertions: number;
+    deletions: number;
+  };
+}
+
+/** Helper 发送的统一消息格式 */
+export interface HelperMessage {
+  type: 'window_focus' | 'keyboard_rhythm' | 'app_switch' | 'mouse_activity' | 'browser_url' | 'system_state' | 'screen_lock' | 'clipboard_flow';
+  payload: WindowFocusEvent | KeyboardRhythmEvent | AppSwitchEvent | MouseActivityEvent | BrowserUrlEvent | SystemStateEvent | ScreenLockEvent | ClipboardFlowEvent;
+}
+
+/** 工作模式分类 */
+export type WorkMode =
+  | 'deep_work'
+  | 'shallow_work'
+  | 'communication'
+  | 'context_switch_tax'
+  | 'low_efficiency';
+
+/** 效率模式统计 */
+export interface WorkModeStats {
+  mode: WorkMode;
+  durationMinutes: number;
+  label: string;
+}
+
+/** 心流状态 */
+export type FlowState = 'idle' | 'warming_up' | 'in_flow' | 'distracted' | 'recovering';
+
+/** 心流状态变更事件 */
+export interface FlowStateChange {
+  previousState: FlowState;
+  currentState: FlowState;
+  timestamp: number;
+  triggerReason: string;
+}
+
+/** 日报数据 */
+export interface DailyReport {
+  date: string;
+  narrative: string;
+  modeStats: WorkModeStats[];
+  suggestions: string[];
+  totalWorkMinutes: number;
+  deepWorkMinutes: number;
+  longestFlowMinutes: number;
+  flowInterruptions: number;
+}
+
+/** 教练提醒 */
+export interface CoachAlert {
+  level: 1 | 2 | 3 | 4;
+  message: string;
+  emoji: string;
+  timestamp: number;
+  cooldownMinutes: number;
+}
+
+/** 应用设置 */
+export interface AppSettings {
+  apiKey: string;
+  screenshotEnabled: boolean;
+  screenshotIntervalMinutes: number;
+  dailyTokenLimit: number;
+  launchAtLogin: boolean;
+  coachEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+}
+
+/** IM 应用的 bundleId 列表 */
+export const IM_BUNDLE_IDS = [
+  'com.alibaba.DingTalkMac',
+  'com.tencent.xinWeChat',
+  'com.apple.MobileSMS',
+  'com.tencent.qq',
+  'com.slack.Slack',
+  'us.zoom.xos',
+  'com.microsoft.teams2',
+];
+
+/** 深度工作应用的 bundleId 列表 */
+export const DEEP_WORK_BUNDLE_IDS = [
+  'com.microsoft.VSCode',
+  'com.apple.dt.Xcode',
+  'com.jetbrains.intellij',
+  'com.sublimetext.4',
+  'com.googlecode.iterm2',
+  'com.apple.Terminal',
+  'com.jetbrains.WebStorm',
+  'com.jetbrains.pycharm',
+];
+
+/** App 分类映射 */
+export const APP_CATEGORY: Record<string, WorkMode> = {
+  'com.microsoft.VSCode': 'deep_work',
+  'com.apple.dt.Xcode': 'deep_work',
+  'com.jetbrains.intellij': 'deep_work',
+  'com.sublimetext.4': 'deep_work',
+  'com.googlecode.iterm2': 'deep_work',
+  'com.apple.Terminal': 'deep_work',
+  'com.jetbrains.WebStorm': 'deep_work',
+  'com.jetbrains.pycharm': 'deep_work',
+  'com.alibaba.DingTalkMac': 'communication',
+  'com.tencent.xinWeChat': 'communication',
+  'com.tencent.qq': 'communication',
+  'com.slack.Slack': 'communication',
+  'us.zoom.xos': 'communication',
+  'com.microsoft.teams2': 'communication',
+};
+
+/** 浏览器 bundleId 列表 */
+export const BROWSER_BUNDLE_IDS = [
+  'com.google.Chrome',
+  'com.apple.Safari',
+  'company.thebrowser.Browser',
+  'com.microsoft.edgemac',
+  'org.mozilla.firefox',
+  'com.brave.Browser',
+];
+
+/** 娱乐/非工作域名关键词 */
+export const ENTERTAINMENT_DOMAINS = [
+  'weibo.com', 'douyin.com', 'bilibili.com', 'zhihu.com',
+  'youtube.com', 'twitter.com', 'x.com', 'reddit.com',
+  'instagram.com', 'facebook.com', 'tiktok.com',
+  'taobao.com', 'jd.com', 'pinduoduo.com', 'tmall.com',
+  'douban.com', 'xiaohongshu.com', 'v2ex.com',
+  'netflix.com', 'iqiyi.com', 'youku.com',
+];
+
+/** 工作相关域名关键词 */
+export const WORK_DOMAINS = [
+  'github.com', 'gitlab.com', 'stackoverflow.com',
+  'developer.mozilla.org', 'docs.google.com', 'notion.so',
+  'figma.com', 'confluence', 'jira', 'aone.alibaba-inc.com',
+  'yuque.com', 'npmjs.com', 'docker.com',
+  'aws.amazon.com', 'cloud.google.com', 'azure.microsoft.com',
+];

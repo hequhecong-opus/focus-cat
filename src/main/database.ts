@@ -1,0 +1,404 @@
+import Database from 'better-sqlite3';
+import path from 'path';
+import os from 'os';
+import fs from 'fs';
+import { DailyReport, WorkModeStats, ScreenshotInsight, GitSnapshot } from '../shared/types';
+
+const DATA_DIR = path.join(os.homedir(), '.flowcoach');
+const DB_PATH = path.join(DATA_DIR, 'data.db');
+
+let database: Database.Database | null = null;
+
+export function getDataDir(): string {
+  return DATA_DIR;
+}
+
+export function getDatabase(): Database.Database {
+  if (database) return database;
+
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+
+  database = new Database(DB_PATH);
+  database.pragma('journal_mode = WAL');
+  database.pragma('foreign_keys = ON');
+  initializeSchema(database);
+  return database;
+}
+
+function initializeSchema(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS window_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      app_name TEXT NOT NULL,
+      window_title TEXT NOT NULL,
+      bundle_id TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS keyboard_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      key_count INTEGER NOT NULL,
+      interval_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_switch_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      from_app TEXT NOT NULL,
+      to_app TEXT NOT NULL,
+      from_bundle_id TEXT NOT NULL,
+      to_bundle_id TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL UNIQUE,
+      narrative TEXT NOT NULL,
+      mode_stats TEXT NOT NULL,
+      suggestions TEXT NOT NULL,
+      total_work_minutes INTEGER NOT NULL,
+      deep_work_minutes INTEGER NOT NULL,
+      longest_flow_minutes INTEGER NOT NULL,
+      flow_interruptions INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS flow_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      start_time INTEGER NOT NULL,
+      end_time INTEGER,
+      duration_minutes INTEGER,
+      interruptions INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS mouse_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      move_pixels INTEGER NOT NULL,
+      move_count INTEGER NOT NULL,
+      click_count INTEGER NOT NULL,
+      scroll_delta_y INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS browser_url_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      url TEXT NOT NULL,
+      domain TEXT NOT NULL,
+      browser_app TEXT NOT NULL,
+      browser_bundle_id TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS system_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      idle_seconds INTEGER NOT NULL,
+      screen_count INTEGER NOT NULL,
+      battery_level INTEGER NOT NULL,
+      is_charging INTEGER NOT NULL,
+      mic_in_use INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS screen_lock_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      is_locked INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS clipboard_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      source_app TEXT NOT NULL,
+      source_bundle_id TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      content_length INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS screenshot_insights (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      primary_activity TEXT NOT NULL,
+      activity_detail TEXT NOT NULL,
+      project_name TEXT,
+      content_category TEXT NOT NULL,
+      browser_content TEXT,
+      has_errors INTEGER NOT NULL DEFAULT 0,
+      error_context TEXT,
+      is_productive INTEGER NOT NULL DEFAULT 1,
+      engagement_level TEXT NOT NULL DEFAULT 'medium',
+      multitasking_level TEXT NOT NULL DEFAULT 'single'
+    );
+
+    CREATE TABLE IF NOT EXISTS git_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      project_path TEXT NOT NULL,
+      project_name TEXT NOT NULL,
+      current_branch TEXT NOT NULL,
+      recent_commits TEXT NOT NULL,
+      uncommitted_changed_files INTEGER NOT NULL DEFAULT 0,
+      uncommitted_insertions INTEGER NOT NULL DEFAULT 0,
+      uncommitted_deletions INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_window_events_ts ON window_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_keyboard_events_ts ON keyboard_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_app_switch_ts ON app_switch_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_daily_reports_date ON daily_reports(date);
+    CREATE INDEX IF NOT EXISTS idx_mouse_events_ts ON mouse_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_browser_url_ts ON browser_url_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_system_events_ts ON system_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_screenshot_insights_ts ON screenshot_insights(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_git_snapshots_ts ON git_snapshots(timestamp);
+  `);
+}
+
+export function insertWindowEvent(timestamp: number, appName: string, windowTitle: string, bundleId: string): void {
+  const db = getDatabase();
+  db.prepare('INSERT INTO window_events (timestamp, app_name, window_title, bundle_id) VALUES (?, ?, ?, ?)')
+    .run(timestamp, appName, windowTitle, bundleId);
+}
+
+export function insertKeyboardEvent(timestamp: number, keyCount: number, intervalMs: number): void {
+  const db = getDatabase();
+  db.prepare('INSERT INTO keyboard_events (timestamp, key_count, interval_ms) VALUES (?, ?, ?)')
+    .run(timestamp, keyCount, intervalMs);
+}
+
+export function insertAppSwitchEvent(
+  timestamp: number, fromApp: string, toApp: string, fromBundleId: string, toBundleId: string
+): void {
+  const db = getDatabase();
+  db.prepare(
+    'INSERT INTO app_switch_events (timestamp, from_app, to_app, from_bundle_id, to_bundle_id) VALUES (?, ?, ?, ?, ?)'
+  ).run(timestamp, fromApp, toApp, fromBundleId, toBundleId);
+}
+
+export function saveDailyReport(report: DailyReport): void {
+  const db = getDatabase();
+  db.prepare(`
+    INSERT OR REPLACE INTO daily_reports
+      (date, narrative, mode_stats, suggestions, total_work_minutes, deep_work_minutes, longest_flow_minutes, flow_interruptions, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    report.date,
+    report.narrative,
+    JSON.stringify(report.modeStats),
+    JSON.stringify(report.suggestions),
+    report.totalWorkMinutes,
+    report.deepWorkMinutes,
+    report.longestFlowMinutes,
+    report.flowInterruptions,
+    Date.now()
+  );
+}
+
+export function getDailyReport(date: string): DailyReport | null {
+  const db = getDatabase();
+  const row = db.prepare('SELECT * FROM daily_reports WHERE date = ?').get(date) as any;
+  if (!row) return null;
+  return {
+    date: row.date,
+    narrative: row.narrative,
+    modeStats: JSON.parse(row.mode_stats) as WorkModeStats[],
+    suggestions: JSON.parse(row.suggestions) as string[],
+    totalWorkMinutes: row.total_work_minutes,
+    deepWorkMinutes: row.deep_work_minutes,
+    longestFlowMinutes: row.longest_flow_minutes,
+    flowInterruptions: row.flow_interruptions,
+  };
+}
+
+export function getRecentReports(limit: number = 7): DailyReport[] {
+  const db = getDatabase();
+  const rows = db.prepare('SELECT * FROM daily_reports ORDER BY date DESC LIMIT ?').all(limit) as any[];
+  return rows.map(row => ({
+    date: row.date,
+    narrative: row.narrative,
+    modeStats: JSON.parse(row.mode_stats) as WorkModeStats[],
+    suggestions: JSON.parse(row.suggestions) as string[],
+    totalWorkMinutes: row.total_work_minutes,
+    deepWorkMinutes: row.deep_work_minutes,
+    longestFlowMinutes: row.longest_flow_minutes,
+    flowInterruptions: row.flow_interruptions,
+  }));
+}
+
+/** 获取指定日期范围内的窗口事件 */
+export function getWindowEvents(startTs: number, endTs: number) {
+  const db = getDatabase();
+  return db.prepare(
+    'SELECT * FROM window_events WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp'
+  ).all(startTs, endTs) as Array<{
+    timestamp: number; app_name: string; window_title: string; bundle_id: string;
+  }>;
+}
+
+/** 获取指定日期范围内的 App 切换事件 */
+export function getAppSwitchEvents(startTs: number, endTs: number) {
+  const db = getDatabase();
+  return db.prepare(
+    'SELECT * FROM app_switch_events WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp'
+  ).all(startTs, endTs) as Array<{
+    timestamp: number; from_app: string; to_app: string; from_bundle_id: string; to_bundle_id: string;
+  }>;
+}
+
+/** 获取指定日期范围内的键盘事件 */
+export function getKeyboardEvents(startTs: number, endTs: number) {
+  const db = getDatabase();
+  return db.prepare(
+    'SELECT * FROM keyboard_events WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp'
+  ).all(startTs, endTs) as Array<{
+    timestamp: number; key_count: number; interval_ms: number;
+  }>;
+}
+
+// ===== 新增信号源的 insert/query 函数 =====
+
+export function insertMouseEvent(
+  timestamp: number, movePixels: number, moveCount: number, clickCount: number, scrollDeltaY: number
+): void {
+  const db = getDatabase();
+  db.prepare('INSERT INTO mouse_events (timestamp, move_pixels, move_count, click_count, scroll_delta_y) VALUES (?, ?, ?, ?, ?)')
+    .run(timestamp, movePixels, moveCount, clickCount, scrollDeltaY);
+}
+
+export function insertBrowserUrlEvent(
+  timestamp: number, url: string, domain: string, browserApp: string, browserBundleId: string
+): void {
+  const db = getDatabase();
+  db.prepare('INSERT INTO browser_url_events (timestamp, url, domain, browser_app, browser_bundle_id) VALUES (?, ?, ?, ?, ?)')
+    .run(timestamp, url, domain, browserApp, browserBundleId);
+}
+
+export function insertSystemEvent(
+  timestamp: number, idleSeconds: number, screenCount: number, batteryLevel: number, isCharging: boolean, micInUse: boolean
+): void {
+  const db = getDatabase();
+  db.prepare('INSERT INTO system_events (timestamp, idle_seconds, screen_count, battery_level, is_charging, mic_in_use) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(timestamp, idleSeconds, screenCount, batteryLevel, isCharging ? 1 : 0, micInUse ? 1 : 0);
+}
+
+export function insertScreenLockEvent(timestamp: number, isLocked: boolean): void {
+  const db = getDatabase();
+  db.prepare('INSERT INTO screen_lock_events (timestamp, is_locked) VALUES (?, ?)')
+    .run(timestamp, isLocked ? 1 : 0);
+}
+
+export function insertClipboardEvent(
+  timestamp: number, sourceApp: string, sourceBundleId: string, contentType: string, contentLength: number
+): void {
+  const db = getDatabase();
+  db.prepare('INSERT INTO clipboard_events (timestamp, source_app, source_bundle_id, content_type, content_length) VALUES (?, ?, ?, ?, ?)')
+    .run(timestamp, sourceApp, sourceBundleId, contentType, contentLength);
+}
+
+export function insertScreenshotInsight(insight: ScreenshotInsight): void {
+  const db = getDatabase();
+  db.prepare(`INSERT INTO screenshot_insights
+    (timestamp, primary_activity, activity_detail, project_name, content_category, browser_content, has_errors, error_context, is_productive, engagement_level, multitasking_level)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(
+      insight.timestamp, insight.primaryActivity, insight.activityDetail,
+      insight.projectName, insight.contentCategory, insight.browserContent,
+      insight.hasErrors ? 1 : 0, insight.errorContext,
+      insight.isProductive ? 1 : 0, insight.engagementLevel, insight.multitaskingLevel
+    );
+}
+
+export function insertGitSnapshot(snapshot: GitSnapshot): void {
+  const db = getDatabase();
+  db.prepare(`INSERT INTO git_snapshots
+    (timestamp, project_path, project_name, current_branch, recent_commits, uncommitted_changed_files, uncommitted_insertions, uncommitted_deletions)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(
+      snapshot.timestamp, snapshot.projectPath, snapshot.projectName,
+      snapshot.currentBranch, JSON.stringify(snapshot.recentCommits),
+      snapshot.uncommittedChanges.changedFiles, snapshot.uncommittedChanges.insertions, snapshot.uncommittedChanges.deletions
+    );
+}
+
+/** 获取指定日期范围内的截屏理解 */
+export function getScreenshotInsights(startTs: number, endTs: number): ScreenshotInsight[] {
+  const db = getDatabase();
+  const rows = db.prepare(
+    'SELECT * FROM screenshot_insights WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp'
+  ).all(startTs, endTs) as any[];
+  return rows.map(r => ({
+    timestamp: r.timestamp,
+    primaryActivity: r.primary_activity,
+    activityDetail: r.activity_detail,
+    projectName: r.project_name,
+    contentCategory: r.content_category,
+    browserContent: r.browser_content,
+    hasErrors: r.has_errors === 1,
+    errorContext: r.error_context,
+    isProductive: r.is_productive === 1,
+    engagementLevel: r.engagement_level,
+    multitaskingLevel: r.multitasking_level,
+  }));
+}
+
+/** 获取指定日期范围内的 Git 快照 */
+export function getGitSnapshots(startTs: number, endTs: number): GitSnapshot[] {
+  const db = getDatabase();
+  const rows = db.prepare(
+    'SELECT * FROM git_snapshots WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp'
+  ).all(startTs, endTs) as any[];
+  return rows.map(r => ({
+    timestamp: r.timestamp,
+    projectPath: r.project_path,
+    projectName: r.project_name,
+    currentBranch: r.current_branch,
+    recentCommits: JSON.parse(r.recent_commits),
+    uncommittedChanges: {
+      changedFiles: r.uncommitted_changed_files,
+      insertions: r.uncommitted_insertions,
+      deletions: r.uncommitted_deletions,
+    },
+  }));
+}
+
+/** 获取指定日期范围内的浏览器 URL 事件 */
+export function getBrowserUrlEvents(startTs: number, endTs: number) {
+  const db = getDatabase();
+  return db.prepare(
+    'SELECT * FROM browser_url_events WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp'
+  ).all(startTs, endTs) as Array<{
+    timestamp: number; url: string; domain: string; browser_app: string;
+  }>;
+}
+
+/** 获取指定日期范围内的系统事件 */
+export function getSystemEvents(startTs: number, endTs: number) {
+  const db = getDatabase();
+  return db.prepare(
+    'SELECT * FROM system_events WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp'
+  ).all(startTs, endTs) as Array<{
+    timestamp: number; idle_seconds: number; screen_count: number;
+    battery_level: number; is_charging: number; mic_in_use: number;
+  }>;
+}
+
+export function insertFlowSession(startTime: number): number {
+  const db = getDatabase();
+  const result = db.prepare('INSERT INTO flow_sessions (start_time) VALUES (?)').run(startTime);
+  return Number(result.lastInsertRowid);
+}
+
+export function endFlowSession(sessionId: number, endTime: number, durationMinutes: number, interruptions: number): void {
+  const db = getDatabase();
+  db.prepare('UPDATE flow_sessions SET end_time = ?, duration_minutes = ?, interruptions = ? WHERE id = ?')
+    .run(endTime, durationMinutes, interruptions, sessionId);
+}
+
+export function closeDatabase(): void {
+  if (database) {
+    database.close();
+    database = null;
+  }
+}

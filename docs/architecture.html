@@ -572,8 +572,14 @@ focus-cat/
 │   │   ├── database.ts              SQLite CRUD + 迁移
 │   │   └── ipc-handlers.ts          IPC 注册
 │   ├── renderer/                    React 渲染进程
-│   │   ├── pages/                   Dashboard / Settings / Setup
-│   │   └── styles/global.css
+│   │   ├── pages/
+│   │   │   ├── TodayPage.tsx        今日工作（首页概览）
+│   │   │   ├── TimelinePage.tsx     工作时间线
+│   │   │   ├── HeatmapPage.tsx      时段热力图
+│   │   │   ├── SettingsPage.tsx     设置
+│   │   │   └── SetupPage.tsx        首次安装引导
+│   │   ├── App.tsx                  侧边栏导航 + 路由
+│   │   └── styles/global.css        白色主题样式
 │   └── shared/types.ts              共享类型
 ├── swift-helper/Sources/FocusCatHelper/
 │   ├── main.swift                   入口

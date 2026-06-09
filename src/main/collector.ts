@@ -2,7 +2,7 @@ import { HelperBridge } from './helper-bridge';
 import { FlowStateMachine } from './flow-state-machine';
 import { CatAdvisor } from './cat-advisor';
 import { ScreenshotService } from './screenshot-service';
-import { GitTracker } from './git-tracker';
+// import { GitTracker } from './git-tracker';
 import {
   insertWindowEvent, insertKeyboardEvent, insertAppSwitchEvent,
   insertMouseEvent, insertBrowserUrlEvent, insertSystemEvent,
@@ -11,7 +11,8 @@ import {
 import {
   WindowFocusEvent, KeyboardRhythmEvent, AppSwitchEvent,
   MouseActivityEvent, BrowserUrlEvent, SystemStateEvent,
-  ScreenLockEvent, ClipboardFlowEvent, CatAlert, ScreenshotInsight, GitSnapshot,
+  ScreenLockEvent, ClipboardFlowEvent, CatAlert, ScreenshotInsight,
+  // GitSnapshot,
 } from '../shared/types';
 
 /**
@@ -23,7 +24,7 @@ export class Collector {
   private flowMachine: FlowStateMachine;
   private advisor: CatAdvisor;
   private screenshotService: ScreenshotService;
-  private gitTracker: GitTracker;
+  // private gitTracker: GitTracker;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private onAlert: ((alert: CatAlert) => void) | null = null;
 
@@ -32,7 +33,7 @@ export class Collector {
     this.flowMachine = new FlowStateMachine();
     this.advisor = new CatAdvisor(this.flowMachine);
     this.screenshotService = new ScreenshotService();
-    this.gitTracker = new GitTracker();
+    // this.gitTracker = new GitTracker();
   }
 
   getFlowMachine(): FlowStateMachine { return this.flowMachine; }
@@ -46,12 +47,12 @@ export class Collector {
   async start(): Promise<void> {
     this.setupHelperEvents();
     this.setupScreenshotEvents();
-    this.setupGitEvents();
+    // this.setupGitEvents();
     this.setupAdvisorAlerts();
 
     await this.helperBridge.start();
     this.screenshotService.start();
-    this.gitTracker.start();
+    // this.gitTracker.start();
     this.startFlowTick();
 
     console.log('[Collector] Started (all signal sources)');
@@ -61,7 +62,7 @@ export class Collector {
     this.flowMachine.stop();
     this.helperBridge.stop();
     this.screenshotService.stop();
-    this.gitTracker.stop();
+    // this.gitTracker.stop();
     this.advisor.stop();
     if (this.tickInterval) {
       clearInterval(this.tickInterval);
@@ -76,8 +77,8 @@ export class Collector {
     this.helperBridge.on('window_focus', (event: WindowFocusEvent) => {
       insertWindowEvent(event.timestamp, event.appName, event.windowTitle, event.bundleId);
       this.flowMachine.onWindowFocus(event.bundleId);
-      // 通过窗口标题动态发现 Git 项目
-      this.gitTracker.addFromWindowTitle(event.windowTitle, event.bundleId);
+      // 通过窗口标题动态发现 Git 项目（已暂停）
+      // this.gitTracker.addFromWindowTitle(event.windowTitle, event.bundleId);
     });
 
     this.helperBridge.on('keyboard_rhythm', (event: KeyboardRhythmEvent) => {
@@ -138,11 +139,11 @@ export class Collector {
 
   // ===== Git 追踪事件 =====
 
-  private setupGitEvents(): void {
-    this.gitTracker.on('large_uncommitted', (snapshot: GitSnapshot) => {
-      this.advisor.onLargeUncommitted(snapshot);
-    });
-  }
+  // private setupGitEvents(): void {
+  //   this.gitTracker.on('large_uncommitted', (snapshot: GitSnapshot) => {
+  //     this.advisor.onLargeUncommitted(snapshot);
+  //   });
+  // }
 
   // ===== 猫咪提示输出 =====
 

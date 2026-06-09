@@ -38,6 +38,7 @@ class ScreenCapturer {
         "hr.alibaba-inc.com",       // HR 系统
         "salary.",                  // 薪资相关
         "perf.alibaba-inc.com",     // 绩效系统
+        "aliway.com",               // 阿里内网社区
     ]
 
     init(socketClient: SocketClient) {

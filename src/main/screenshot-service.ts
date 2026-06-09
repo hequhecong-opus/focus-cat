@@ -148,11 +148,14 @@ export class ScreenshotService extends EventEmitter {
 
 重要背景：用户使用 AI Coding 工具（Aone Copilot Agent、Qoder、Qoder Work）进行开发，IDE（如 IntelliJ IDEA）已通过插件升级为 AI Coding 工具。用户在 IDE 中的活动通常是与 AI Agent 协作（审查代码、编写 prompt、验证结果），而非传统的手动编码。
 
+用户作息：默认工作到 20:00。12:00-14:00 为午休，18:00-19:00 为晚餐。这些时段出现锁屏（loginwindow）或无活动属于正常休息，primaryActivity 应标记为 idle，不是异常。
+
 重点：
 1. 深入识别屏幕上的具体内容，不要笼统描述
 2. 结合历史记录推断用户当前的工作意图（例如：连续在编码→查文档，可能是在查阅 API 用法）
 3. activityDetail 应体现上下文关联，而非仅描述当前画面
 4. 识别到 IDE 时，activityDetail 应描述为"与 AI 协作开发 xxx"而非"编写 xxx 代码"
+5. 识别到 loginwindow/锁屏时，根据当前时间判断是正常休息还是工作时间离开
 
 ${historyContext}
 严格按以下 JSON 格式输出，不要输出其他内容：

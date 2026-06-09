@@ -18,12 +18,12 @@ export class ReportScheduler {
   start(onReportGenerated?: (date: string) => void): void {
     this.onReportGenerated = onReportGenerated || null;
 
-    // 每 10 分钟生成/更新日报
-    this.cronJob = cron.schedule('*/10 * * * *', () => {
+    // 每天 20:00 自动生成当日日报
+    this.cronJob = cron.schedule('0 20 * * *', () => {
       this.generateTodayReport();
     });
 
-    console.log('[ReportScheduler] Scheduled report every 10 minutes');
+    console.log('[ReportScheduler] Scheduled daily report at 20:00');
   }
 
   stop(): void {

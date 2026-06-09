@@ -31,6 +31,9 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 猫咪提示开关
   setAdvisorEnabled: (enabled: boolean) => ipcRenderer.invoke('advisor:set-enabled', enabled),
 
+  // 今日提醒记录
+  getTodayAlerts: () => ipcRenderer.invoke('advisor:today-alerts'),
+
   // 导航事件监听
   onNavigate: (callback: (page: string) => void) => {
     ipcRenderer.on('navigate', (_event, page) => callback(page));

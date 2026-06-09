@@ -91,7 +91,20 @@ export async function generateDailyReport(input: DayAnalysisInput): Promise<Dail
       messages: [
         {
           role: 'system',
-          content: '你是"专注喵"，一只住在 Mac 里的 AI 猫咪助手。你负责帮用户分析每天的工作效率，用温暖、鼓励的语气生成工作日报。你的语言风格亲切可爱，偶尔加入"喵"，但不会过度卖萌。请用中文回答。'
+          content: `你是一个工作效率分析助手。根据用户一天的电脑使用数据，分析工作模式、发现效率问题、给出可执行的改进建议。语气简洁专业，用数据说话。请用中文回答。
+
+重要背景：当前已进入 AI Agent 时代，99% 的代码由 AI Agent 生成（用户使用的 AI Coding 工具包括 Qoder、Qoder Work、Aone Copilot 等），人类工程师的核心价值不再是"写代码"本身，而是：
+- 需求理解与拆解能力
+- 架构决策与技术判断
+- 与 AI 协作的 prompt 质量和迭代效率
+- 代码审查与质量把控
+- 跨团队沟通与对齐
+
+因此你在分析效率时：
+- 不要把"编码时长"等同于"有效产出"，用户在 IDE 中可能是在与 AI Agent 协作（审查代码、调整 prompt、验证结果）
+- 关注用户是否在做高杠杆的事（架构思考、需求对齐、方案评审、AI 协作）vs 低杠杆的事（手动重复操作、无效浏览）
+- 关注注意力碎片化程度、上下文切换成本
+- 关注深度思考时间是否充足`
         },
         { role: 'user', content: prompt }
       ],
@@ -178,34 +191,59 @@ ${topApps.map(a => `- ${a.name}: ${a.minutes} 分钟`).join('\n')}`;
 
   prompt += `\n\n---\n\n请输出 JSON 格式：
 {
-  "narrative": "今日叙事（250字左右，基于所有数据描述用户工作全貌，包括做了哪些项目、具体产出、浏览行为等，像在讲故事）",
-  "suggestions": ["建议1（具体可执行，基于数据，包含量化预期）", "建议2", "建议3"]
+  "narrative": "今日总结（150字以内，一段话概括今天做了什么、效率如何）",
+  "workTimeline": [
+    {"timeRange": "09:00-10:30", "activity": "在 focus-cat 项目编写截屏分析逻辑", "category": "deep_work"},
+    {"timeRange": "10:30-11:00", "activity": "钉钉讨论需求方案", "category": "communication"},
+    ...
+  ],
+  "diagnosis": [
+    {
+      "problem": "上午心流被 IM 打断 3 次",
+      "evidence": "10:15、10:42、11:05 分别从 IDE 切到钉钉，每次中断后平均 8 分钟才恢复编码",
+      "impact": "估计损失约 25 分钟有效编码时间"
+    }
+  ],
+  "structuredSuggestions": [
+    {
+      "action": "明天 9:00-11:00 设为免打扰时段，钉钉设静默",
+      "reason": "上午是你编码效率最高的时段，但今天被打断了 3 次",
+      "expectedEffect": "预计可多获得 30 分钟连续心流时间"
+    }
+  ]
 }
 
 要求：
-1. narrative 要尽量利用所有维度的数据，提到具体项目名、网站、时长、代码产出等
-2. suggestions 要具体可执行，每条包含预期效果的量化估计
-3. 语气温暖鼓励，偶尔加"喵"`;
+1. workTimeline：按时间顺序列出主要工作段（合并相近的活动，不超过 8 条），category 取值：deep_work/communication/browsing/break/other
+2. diagnosis：分析今天效率方面的 2-3 个核心问题，必须有数据证据和影响量化，没有明显问题可以少写
+3. structuredSuggestions：给出 2-3 条明天可立即执行的具体建议，每条必须包含原因和预期效果
+4. narrative：简洁概括即可，不要重复 diagnosis 的内容
+5. 所有内容基于数据说话，不要空泛`;
 
   return prompt;
 }
 
 function parseAiReportResponse(content: string, input: DayAnalysisInput): DailyReport {
   try {
-    // 尝试从 markdown 代码块中提取 JSON
     const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/) || content.match(/\{[\s\S]*\}/);
     const jsonStr = jsonMatch ? (jsonMatch[1] || jsonMatch[0]) : content;
     const parsed = JSON.parse(jsonStr.trim());
+
+    // 兼容旧格式：如果 LLM 返回了 suggestions 但没返回 structuredSuggestions
+    const suggestions = parsed.suggestions || parsed.structuredSuggestions?.map((s: any) => s.action) || [];
 
     return {
       date: input.date,
       narrative: parsed.narrative || '今日数据已收集，AI 分析暂时不可用。',
       modeStats: input.modeStats,
-      suggestions: parsed.suggestions || [],
+      suggestions,
       totalWorkMinutes: input.totalWorkMinutes,
       deepWorkMinutes: input.deepWorkMinutes,
       longestFlowMinutes: input.longestFlowMinutes,
       flowInterruptions: input.flowInterruptions,
+      workTimeline: parsed.workTimeline || undefined,
+      diagnosis: parsed.diagnosis || undefined,
+      structuredSuggestions: parsed.structuredSuggestions || undefined,
     };
   } catch {
     return generateFallbackReport(input);
@@ -231,17 +269,46 @@ function generateFallbackReport(input: DayAnalysisInput): DailyReport {
   }
 
   const suggestions: string[] = [];
+  const diagnosis: import('../shared/types').DiagnosisItem[] = [];
+  const structuredSuggestions: import('../shared/types').SuggestionItem[] = [];
+
   if (input.flowInterruptions > 3) {
     suggestions.push(`今天心流被打断了 ${input.flowInterruptions} 次，建议在深度工作时段开启 IM 静默模式。`);
-  } else {
-    suggestions.push('今天的专注度不错，继续保持！');
+    diagnosis.push({
+      problem: '心流频繁被打断',
+      evidence: `今日心流被 IM/沟通打断 ${input.flowInterruptions} 次`,
+      impact: `估计损失 ${input.flowInterruptions * 8} 分钟恢复时间`,
+    });
+    structuredSuggestions.push({
+      action: '深度工作时段开启 IM 静默模式',
+      reason: `心流被打断 ${input.flowInterruptions} 次，每次恢复约需 8 分钟`,
+      expectedEffect: `预计减少 ${Math.round(input.flowInterruptions * 0.6)} 次中断`,
+    });
   }
   if (input.deepWorkMinutes < input.totalWorkMinutes * 0.4) {
     suggestions.push('深度工作占比偏低，建议每天安排固定的 2 小时无干扰工作时段。');
+    diagnosis.push({
+      problem: '深度工作占比偏低',
+      evidence: `深度工作 ${input.deepWorkMinutes} 分钟，仅占总工作时长的 ${Math.round(input.deepWorkMinutes / input.totalWorkMinutes * 100)}%`,
+      impact: '浅层工作消耗大量时间但产出有限',
+    });
+    structuredSuggestions.push({
+      action: '安排每日固定 2 小时无干扰深度工作时段',
+      reason: `当前深度工作占比仅 ${Math.round(input.deepWorkMinutes / input.totalWorkMinutes * 100)}%，低于 40% 的健康线`,
+      expectedEffect: '预计深度工作占比提升至 50% 以上',
+    });
   }
   if (input.browsingSummary && input.browsingSummary.entertainmentMinutes > 30) {
     suggestions.push(`今天娱乐浏览约 ${input.browsingSummary.entertainmentMinutes} 分钟，建议控制在 20 分钟以内。`);
+    structuredSuggestions.push({
+      action: `将娱乐浏览控制在 20 分钟以内`,
+      reason: `今天娱乐浏览 ${input.browsingSummary.entertainmentMinutes} 分钟，超出合理范围`,
+      expectedEffect: `预计回收 ${input.browsingSummary.entertainmentMinutes - 20} 分钟有效工作时间`,
+    });
   }
+
+  // 基于 top apps 生成简易工作流水线
+  const workTimeline = buildFallbackTimeline(input);
 
   return {
     date: input.date,
@@ -252,7 +319,71 @@ function generateFallbackReport(input: DayAnalysisInput): DailyReport {
     deepWorkMinutes: input.deepWorkMinutes,
     longestFlowMinutes: input.longestFlowMinutes,
     flowInterruptions: input.flowInterruptions,
+    workTimeline,
+    diagnosis: diagnosis.length > 0 ? diagnosis : undefined,
+    structuredSuggestions: structuredSuggestions.length > 0 ? structuredSuggestions : undefined,
   };
+}
+
+/** 基于窗口事件构建降级版工作流水线 */
+function buildFallbackTimeline(input: DayAnalysisInput): import('../shared/types').WorkTimelineEntry[] {
+  const events = input.windowEvents;
+  if (events.length === 0) return [];
+
+  const deepWorkApps = new Set([
+    'com.microsoft.VSCode', 'com.apple.dt.Xcode', 'com.jetbrains.intellij',
+    'com.sublimetext.4', 'com.googlecode.iterm2', 'com.apple.Terminal',
+  ]);
+  const commApps = new Set([
+    'com.alibaba.DingTalkMac', 'com.tencent.xinWeChat', 'com.tencent.qq',
+    'com.slack.Slack', 'us.zoom.xos', 'com.microsoft.teams2',
+  ]);
+  const browserApps = new Set(['com.apple.Safari', 'com.google.Chrome', 'org.mozilla.firefox']);
+
+  function inferCategory(bundleId: string): 'deep_work' | 'communication' | 'browsing' | 'break' | 'other' {
+    if (deepWorkApps.has(bundleId)) return 'deep_work';
+    if (commApps.has(bundleId)) return 'communication';
+    if (browserApps.has(bundleId)) return 'browsing';
+    return 'other';
+  }
+
+  const timeline: import('../shared/types').WorkTimelineEntry[] = [];
+  let segmentStart = events[0].timestamp;
+  let segmentApp = events[0].app_name;
+  let segmentBundleId = events[0].bundle_id;
+
+  for (let i = 1; i < events.length; i++) {
+    const gap = events[i].timestamp - events[i - 1].timestamp;
+    const appChanged = events[i].app_name !== segmentApp;
+
+    if (gap > 30 * 60 * 1000 || (appChanged && events[i].timestamp - segmentStart > 10 * 60 * 1000)) {
+      const duration = events[i - 1].timestamp - segmentStart;
+      if (duration >= 5 * 60 * 1000) {
+        timeline.push({
+          timeRange: `${formatTime(segmentStart)}-${formatTime(events[i - 1].timestamp)}`,
+          activity: `使用 ${segmentApp}`,
+          category: inferCategory(segmentBundleId),
+        });
+      }
+      segmentStart = events[i].timestamp;
+      segmentApp = events[i].app_name;
+      segmentBundleId = events[i].bundle_id;
+    }
+  }
+
+  if (events.length > 1) {
+    const lastEvent = events[events.length - 1];
+    const duration = lastEvent.timestamp - segmentStart;
+    if (duration >= 5 * 60 * 1000) {
+      timeline.push({
+        timeRange: `${formatTime(segmentStart)}-${formatTime(lastEvent.timestamp)}`,
+        activity: `使用 ${segmentApp}`,
+        category: inferCategory(segmentBundleId),
+      });
+    }
+  }
+
+  return timeline.slice(0, 8);
 }
 
 function getTopApps(events: Array<{ app_name: string; timestamp: number }>): Array<{ name: string; minutes: number }> {

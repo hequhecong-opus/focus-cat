@@ -17,12 +17,17 @@ const RETENTION_DAYS = 2;
  * Swift Helper 负责截屏（CGWindowListCreateImage），通过 Socket 发送 screenshot_ready 事件
  * Node.js 端负责压缩 + VLM 分析 + 存储
  */
+/** 历史分析记录保留条数 */
+const INSIGHT_HISTORY_SIZE = 30;
+
 export class ScreenshotService extends EventEmitter {
   private isProcessing: boolean = false;
   private enabled: boolean = true;
   private consecutiveErrorScreenshots: number = 0;
   private consecutiveEntertainmentScreenshots: number = 0;
   private latestInsight: ScreenshotInsight | null = null;
+  /** 最近 N 次截屏分析结果，用于给 VLM 提供上下文 */
+  private recentInsights: ScreenshotInsight[] = [];
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -99,9 +104,13 @@ export class ScreenshotService extends EventEmitter {
       // 4. 发送多模态模型分析
       const insight = await this.analyzeWithVlm(apiKey, base64Image);
 
-      // 5. 存储结果
+      // 5. 存储结果并更新历史
       insertScreenshotInsight(insight);
       this.latestInsight = insight;
+      this.recentInsights.push(insight);
+      if (this.recentInsights.length > INSIGHT_HISTORY_SIZE) {
+        this.recentInsights.shift();
+      }
 
       // 6. 更新连续计数器
       this.updateConsecutiveCounters(insight);
@@ -127,20 +136,26 @@ export class ScreenshotService extends EventEmitter {
       baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     });
 
+    const historyContext = this.buildHistoryContext();
+
     const response = await client.chat.completions.create({
       model: 'qwen3.7-plus',
       extra_body: { enable_thinking: false },
       messages: [
         {
           role: 'system',
-          content: `你是一个屏幕内容分析助手。仔细观察截图中的每一个细节，输出结构化 JSON。
+          content: `你是一个屏幕内容分析助手。仔细观察截图中的每一个细节，并结合用户近期的工作上下文进行推理，输出结构化 JSON。
 
-重点：你必须深入识别屏幕上的具体内容，而不只是笼统描述。
+重点：
+1. 深入识别屏幕上的具体内容，不要笼统描述
+2. 结合历史记录推断用户当前的工作意图（例如：连续在编码→查文档，可能是在查阅 API 用法）
+3. activityDetail 应体现上下文关联，而非仅描述当前画面
 
+${historyContext}
 严格按以下 JSON 格式输出，不要输出其他内容：
 {
   "primaryActivity": "coding|reading_docs|browsing|chatting|meeting|designing|debugging|idle|entertainment|unknown",
-  "activityDetail": "简要描述用户在做什么（50字以内，要具体）",
+  "activityDetail": "简要描述用户在做什么（50字以内，要具体，可结合上下文推理）",
   "projectName": "项目名或null",
   "contentCategory": "deep_work|shallow_work|communication|entertainment|unknown",
   "browserContent": "浏览器页面内容摘要或null",
@@ -182,7 +197,7 @@ export class ScreenshotService extends EventEmitter {
             },
             {
               type: 'text',
-              text: '仔细分析截图，识别具体内容（文件名、对话对象、网页标题等），输出 JSON。',
+              text: '结合历史上下文，仔细分析当前截图，识别具体内容（文件名、对话对象、网页标题等），推断工作意图，输出 JSON。',
             },
           ],
         },
@@ -193,6 +208,25 @@ export class ScreenshotService extends EventEmitter {
 
     const content = response.choices[0]?.message?.content || '';
     return this.parseVlmResponse(content);
+  }
+
+  /** 将最近的分析历史构建为文本上下文，注入 system prompt */
+  private buildHistoryContext(): string {
+    if (this.recentInsights.length === 0) return '';
+
+    const lines = this.recentInsights.map(insight => {
+      const time = new Date(insight.timestamp);
+      const timeStr = `${time.getHours().toString().padStart(2, '0')}:${time.getMinutes().toString().padStart(2, '0')}`;
+      const project = insight.projectName ? ` [${insight.projectName}]` : '';
+      return `- ${timeStr} | ${insight.primaryActivity}${project} | ${insight.activityDetail}`;
+    });
+
+    return `## 用户近期工作记录（从旧到新，共${lines.length}条）
+${lines.join('\n')}
+
+请结合以上上下文分析当前截图。例如：用户之前在编码，现在打开了浏览器查文档，可以推断"正在查阅相关 API 文档"。
+
+`;
   }
 
   private parseVlmResponse(content: string): ScreenshotInsight {

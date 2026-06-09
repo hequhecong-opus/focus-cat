@@ -90,6 +90,7 @@ function initializeSchema(db: Database.Database): void {
       deep_work_minutes INTEGER NOT NULL,
       longest_flow_minutes INTEGER NOT NULL,
       flow_interruptions INTEGER NOT NULL,
+      extended_data TEXT,
       created_at INTEGER NOT NULL
     );
 
@@ -182,6 +183,13 @@ function initializeSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_screenshot_insights_ts ON screenshot_insights(timestamp);
     CREATE INDEX IF NOT EXISTS idx_git_snapshots_ts ON git_snapshots(timestamp);
   `);
+
+  // Migration: 给已有的 daily_reports 表添加 extended_data 列
+  try {
+    db.prepare('ALTER TABLE daily_reports ADD COLUMN extended_data TEXT').run();
+  } catch {
+    // 列已存在时会报错，忽略
+  }
 }
 
 export function insertWindowEvent(timestamp: number, appName: string, windowTitle: string, bundleId: string): void {
@@ -207,10 +215,15 @@ export function insertAppSwitchEvent(
 
 export function saveDailyReport(report: DailyReport): void {
   const db = getDatabase();
+  const extendedData = JSON.stringify({
+    workTimeline: report.workTimeline || null,
+    diagnosis: report.diagnosis || null,
+    structuredSuggestions: report.structuredSuggestions || null,
+  });
   db.prepare(`
     INSERT OR REPLACE INTO daily_reports
-      (date, narrative, mode_stats, suggestions, total_work_minutes, deep_work_minutes, longest_flow_minutes, flow_interruptions, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (date, narrative, mode_stats, suggestions, total_work_minutes, deep_work_minutes, longest_flow_minutes, flow_interruptions, extended_data, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     report.date,
     report.narrative,
@@ -220,6 +233,7 @@ export function saveDailyReport(report: DailyReport): void {
     report.deepWorkMinutes,
     report.longestFlowMinutes,
     report.flowInterruptions,
+    extendedData,
     Date.now()
   );
 }
@@ -228,6 +242,17 @@ export function getDailyReport(date: string): DailyReport | null {
   const db = getDatabase();
   const row = db.prepare('SELECT * FROM daily_reports WHERE date = ?').get(date) as any;
   if (!row) return null;
+  return parseDailyReportRow(row);
+}
+
+export function getRecentReports(limit: number = 7): DailyReport[] {
+  const db = getDatabase();
+  const rows = db.prepare('SELECT * FROM daily_reports ORDER BY date DESC LIMIT ?').all(limit) as any[];
+  return rows.map(parseDailyReportRow);
+}
+
+function parseDailyReportRow(row: any): DailyReport {
+  const extended = row.extended_data ? JSON.parse(row.extended_data) : {};
   return {
     date: row.date,
     narrative: row.narrative,
@@ -237,22 +262,10 @@ export function getDailyReport(date: string): DailyReport | null {
     deepWorkMinutes: row.deep_work_minutes,
     longestFlowMinutes: row.longest_flow_minutes,
     flowInterruptions: row.flow_interruptions,
+    workTimeline: extended.workTimeline || undefined,
+    diagnosis: extended.diagnosis || undefined,
+    structuredSuggestions: extended.structuredSuggestions || undefined,
   };
-}
-
-export function getRecentReports(limit: number = 7): DailyReport[] {
-  const db = getDatabase();
-  const rows = db.prepare('SELECT * FROM daily_reports ORDER BY date DESC LIMIT ?').all(limit) as any[];
-  return rows.map(row => ({
-    date: row.date,
-    narrative: row.narrative,
-    modeStats: JSON.parse(row.mode_stats) as WorkModeStats[],
-    suggestions: JSON.parse(row.suggestions) as string[],
-    totalWorkMinutes: row.total_work_minutes,
-    deepWorkMinutes: row.deep_work_minutes,
-    longestFlowMinutes: row.longest_flow_minutes,
-    flowInterruptions: row.flow_interruptions,
-  }));
 }
 
 /** 获取指定日期范围内的窗口事件 */
@@ -445,7 +458,7 @@ export function getTimelineEntries(startTs: number, endTs: number) {
   }));
 }
 
-/** 获取热力图聚合数据（按小时聚合） */
+/** 获取热力图聚合数据（按小时聚合，基于截屏洞察） */
 export function getHeatmapData(startTs: number, endTs: number) {
   const db = getDatabase();
   const rows = db.prepare(`
@@ -453,7 +466,7 @@ export function getHeatmapData(startTs: number, endTs: number) {
       strftime('%Y-%m-%d', timestamp/1000, 'unixepoch', 'localtime') as date,
       cast(strftime('%H', timestamp/1000, 'unixepoch', 'localtime') as integer) as hour,
       count(*) as count
-    FROM window_events
+    FROM screenshot_insights
     WHERE timestamp BETWEEN ? AND ?
     GROUP BY date, hour
     ORDER BY date ASC, hour ASC
@@ -465,32 +478,24 @@ export function getHeatmapData(startTs: number, endTs: number) {
   return rows;
 }
 
-/** 获取今日统计概要 */
+/** 获取统计概要 */
 export function getTodayStats(startTs: number, endTs: number) {
   const db = getDatabase();
-  
-  // 获取事件计数
+
   const eventCount = db.prepare(
     'SELECT COUNT(*) as count FROM window_events WHERE timestamp BETWEEN ? AND ?'
   ).get(startTs, endTs) as { count: number };
-  
-  // 获取洞察计数
+
   const insightCount = db.prepare(
     'SELECT COUNT(*) as count FROM screenshot_insights WHERE timestamp BETWEEN ? AND ?'
   ).get(startTs, endTs) as { count: number };
-  
-  // 获取最早和最晚事件时间戳
+
   const timeRange = db.prepare(
     'SELECT MIN(timestamp) as firstEventTs, MAX(timestamp) as lastEventTs FROM window_events WHERE timestamp BETWEEN ? AND ?'
   ).get(startTs, endTs) as { firstEventTs: number | null; lastEventTs: number | null };
-  
-  // 获取专注时长（键盘事件数 * 0.5 分钟）
-  const keyboardCount = db.prepare(
-    'SELECT COUNT(*) as count FROM keyboard_events WHERE timestamp BETWEEN ? AND ?'
-  ).get(startTs, endTs) as { count: number };
-  const focusMinutes = Math.round(keyboardCount.count * 0.5);
-  
-  // 获取最频繁的主要活动
+
+  const focusMinutes = calcActiveMinutes(db, startTs, endTs);
+
   const topActivityRow = db.prepare(`
     SELECT primary_activity as topActivity
     FROM screenshot_insights
@@ -499,7 +504,7 @@ export function getTodayStats(startTs: number, endTs: number) {
     ORDER BY COUNT(*) DESC
     LIMIT 1
   `).get(startTs, endTs) as { topActivity: string } | undefined;
-  
+
   return {
     eventCount: eventCount.count,
     insightCount: insightCount.count,
@@ -508,6 +513,35 @@ export function getTodayStats(startTs: number, endTs: number) {
     focusMinutes,
     topActivity: topActivityRow?.topActivity || null,
   };
+}
+
+/**
+ * 基于 window_events 时间戳序列计算活跃时长。
+ * 相邻事件间隔 ≤ 5分钟视为连续活跃，超过则视为中断。
+ */
+function calcActiveMinutes(db: Database.Database, startTs: number, endTs: number): number {
+  const MAX_GAP_MS = 5 * 60 * 1000;
+  const timestamps = db.prepare(
+    'SELECT timestamp FROM window_events WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp ASC'
+  ).pluck().all(startTs, endTs) as number[];
+
+  if (timestamps.length < 2) return timestamps.length > 0 ? 1 : 0;
+
+  let totalMs = 0;
+  let segmentStart = timestamps[0];
+  let prevTs = timestamps[0];
+
+  for (let i = 1; i < timestamps.length; i++) {
+    const gap = timestamps[i] - prevTs;
+    if (gap > MAX_GAP_MS) {
+      totalMs += prevTs - segmentStart;
+      segmentStart = timestamps[i];
+    }
+    prevTs = timestamps[i];
+  }
+  totalMs += prevTs - segmentStart;
+
+  return Math.round(totalMs / 60000);
 }
 
 export function closeDatabase(): void {

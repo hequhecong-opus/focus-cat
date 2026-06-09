@@ -170,16 +170,44 @@ export interface FlowStateChange {
   triggerReason: string;
 }
 
+/** 日报 - 工作流水线条目 */
+export interface WorkTimelineEntry {
+  timeRange: string;
+  activity: string;
+  category: 'deep_work' | 'communication' | 'browsing' | 'break' | 'other';
+}
+
+/** 日报 - 问题诊断 */
+export interface DiagnosisItem {
+  problem: string;
+  evidence: string;
+  impact: string;
+}
+
+/** 日报 - 提效建议 */
+export interface SuggestionItem {
+  action: string;
+  reason: string;
+  expectedEffect: string;
+}
+
 /** 日报数据 */
 export interface DailyReport {
   date: string;
   narrative: string;
   modeStats: WorkModeStats[];
+  /** @deprecated 使用 structuredSuggestions 替代 */
   suggestions: string[];
   totalWorkMinutes: number;
   deepWorkMinutes: number;
   longestFlowMinutes: number;
   flowInterruptions: number;
+  /** 结构化工作流水线 */
+  workTimeline?: WorkTimelineEntry[];
+  /** 问题诊断 */
+  diagnosis?: DiagnosisItem[];
+  /** 结构化提效建议 */
+  structuredSuggestions?: SuggestionItem[];
 }
 
 /** 猫咪提示 */

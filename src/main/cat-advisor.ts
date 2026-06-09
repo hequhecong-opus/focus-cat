@@ -30,7 +30,7 @@ interface SystemSnapshot {
 }
 
 /** 提示历史记录 */
-interface AlertRecord {
+export interface AlertRecord {
   timestamp: number;
   message: string;
   level: number;
@@ -403,6 +403,13 @@ export class CatAdvisor extends EventEmitter {
       'com.apple.MobileSMS': '短信',
     };
     return nameMap[bundleId] || bundleId;
+  }
+
+  /** 获取今日提醒记录 */
+  getTodayAlerts(): AlertRecord[] {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    return this.alertHistory.filter(a => a.timestamp >= todayStart.getTime());
   }
 }
 

@@ -83,6 +83,11 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
     collector.getAdvisor().setEnabled(enabled);
     return true;
   });
+
+  // 今日提醒记录
+  ipcMain.handle('advisor:today-alerts', () => {
+    return collector.getAdvisor().getTodayAlerts();
+  });
 }
 
 function maskApiKey(key: string): string {

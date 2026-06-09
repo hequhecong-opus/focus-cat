@@ -15,6 +15,7 @@ interface FocusCatApi {
   getHeatmapData: (startTs: number, endTs: number) => Promise<Array<{ date: string; hour: number; count: number }>>;
   getTodayStats: (startTs: number, endTs: number) => Promise<{ eventCount: number; insightCount: number; firstEventTs: number | null; lastEventTs: number | null; focusMinutes: number; topActivity: string | null }>;
   setAdvisorEnabled: (enabled: boolean) => Promise<boolean>;
+  getTodayAlerts: () => Promise<Array<{ timestamp: number; message: string; level: number }>>;
   onNavigate: (callback: (page: string) => void) => void;
 }
 

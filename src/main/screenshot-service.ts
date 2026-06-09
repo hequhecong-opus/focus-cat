@@ -146,10 +146,13 @@ export class ScreenshotService extends EventEmitter {
           role: 'system',
           content: `你是一个屏幕内容分析助手。仔细观察截图中的每一个细节，并结合用户近期的工作上下文进行推理，输出结构化 JSON。
 
+重要背景：用户使用 AI Coding 工具（Aone Copilot Agent、Qoder、Qoder Work）进行开发，IDE（如 IntelliJ IDEA）已通过插件升级为 AI Coding 工具。用户在 IDE 中的活动通常是与 AI Agent 协作（审查代码、编写 prompt、验证结果），而非传统的手动编码。
+
 重点：
 1. 深入识别屏幕上的具体内容，不要笼统描述
 2. 结合历史记录推断用户当前的工作意图（例如：连续在编码→查文档，可能是在查阅 API 用法）
 3. activityDetail 应体现上下文关联，而非仅描述当前画面
+4. 识别到 IDE 时，activityDetail 应描述为"与 AI 协作开发 xxx"而非"编写 xxx 代码"
 
 ${historyContext}
 严格按以下 JSON 格式输出，不要输出其他内容：

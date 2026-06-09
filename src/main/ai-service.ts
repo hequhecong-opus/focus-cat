@@ -73,6 +73,8 @@ interface DayAnalysisInput {
     entertainmentMinutes: number;
     workMinutes: number;
   };
+  /** 昨日日报（供 AI 纵向对比参考） */
+  yesterdayReport?: DailyReport;
 }
 
 /** 生成 AI 日报 */
@@ -187,6 +189,25 @@ ${topApps.map(a => `- ${a.name}: ${a.minutes} 分钟`).join('\n')}`;
       prompt += `- 娱乐浏览：约 ${browsing.entertainmentMinutes} 分钟\n`;
       prompt += `- 常访问网站：${browsing.topDomains.slice(0, 5).map(d => d.domain).join('、')}`;
     }
+  }
+
+  // 注入昨日日报供纵向对比
+  if (input.yesterdayReport) {
+    const yr = input.yesterdayReport;
+    prompt += `\n\n## 昨日日报（供纵向对比参考）\n`;
+    prompt += `- 日期：${yr.date}\n`;
+    prompt += `- 总工作时长：${yr.totalWorkMinutes} 分钟\n`;
+    prompt += `- 深度工作：${yr.deepWorkMinutes} 分钟\n`;
+    prompt += `- 最长心流：${yr.longestFlowMinutes} 分钟\n`;
+    prompt += `- 心流被打断：${yr.flowInterruptions} 次\n`;
+    prompt += `- 总结：${yr.narrative}\n`;
+    if (yr.diagnosis && yr.diagnosis.length > 0) {
+      prompt += `- 昨日问题：${yr.diagnosis.map(d => d.problem).join('；')}\n`;
+    }
+    if (yr.structuredSuggestions && yr.structuredSuggestions.length > 0) {
+      prompt += `- 昨日建议：${yr.structuredSuggestions.map(s => s.action).join('；')}\n`;
+    }
+    prompt += `\n请对比昨日数据和建议，分析今天是否有改善，并在 diagnosis 或 suggestions 中体现。`;
   }
 
   prompt += `\n\n---\n\n请输出 JSON 格式：

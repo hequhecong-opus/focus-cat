@@ -47,26 +47,26 @@ export function SetupPage({ onComplete }: SetupPageProps) {
           <div className="setup-emoji">🐱</div>
           <h2>欢迎使用专注喵</h2>
           <p className="setup-desc">
-            一只住在你 Mac 里的 AI 猫咪，白天静静陪你工作，
-            晚上告诉你哪里可以更好，第二天你一摸鱼它就喵你。
+            一款帮你保持专注的桌面工具。自动记录工作节奏，
+            在你走神时提醒，在你专注时安静，每天生成工作回顾。
           </p>
           <div className="setup-features">
             <div className="feature-item">
-              <span className="feature-icon">👁️</span>
-              <span>无感采集你的工作模式</span>
+              <span className="feature-icon">📍</span>
+              <span>实时追踪专注状态</span>
             </div>
             <div className="feature-item">
               <span className="feature-icon">📊</span>
-              <span>每天生成 AI 工作日报</span>
+              <span>自动生成 AI 工作日报</span>
             </div>
             <div className="feature-item">
-              <span className="feature-icon">🐾</span>
-              <span>心流被打断时轻轻提醒</span>
+              <span className="feature-icon">🔔</span>
+              <span>走神时及时提醒</span>
             </div>
           </div>
           <div className="setup-privacy">
             <span className="privacy-icon">🔒</span>
-            <span>所有行为数据仅存储在本地，不上传任何个人数据</span>
+            <span>所有数据仅存本地，不上传任何个人信息</span>
           </div>
           <button className="btn-primary" onClick={() => setStep('apiKey')}>
             开始设置
@@ -79,7 +79,7 @@ export function SetupPage({ onComplete }: SetupPageProps) {
           <div className="setup-emoji">🔑</div>
           <h2>配置 AI 能力</h2>
           <p className="setup-desc">
-            专注喵使用通义千问 (Qwen) 来理解你的工作模式并生成日报。
+            专注喵使用通义千问 (Qwen) 分析工作内容并生成日报。
             请输入你的 API Key。
           </p>
           <div className="input-group">
@@ -123,7 +123,7 @@ export function SetupPage({ onComplete }: SetupPageProps) {
           <div className="setup-emoji">🛡️</div>
           <h2>系统权限</h2>
           <p className="setup-desc">
-            专注喵需要以下权限来监测你的工作模式。所有数据仅在本地处理。
+            需要以下系统权限来追踪工作状态。所有数据仅在本地处理，不会上传。
           </p>
           <div className="permission-list">
             <div className="permission-item">
@@ -163,15 +163,15 @@ export function SetupPage({ onComplete }: SetupPageProps) {
           <div className="setup-emoji">🎉</div>
           <h2>设置完成！</h2>
           <p className="setup-desc">
-            专注喵已经趴在你的状态栏了，它会安静地陪你工作。
-            今天结束时，你会收到第一份工作日报喵~
+            一切就绪，专注喵已经在后台运行了。
+            今天结束时，你会收到第一份工作日报。
           </p>
           <div className="done-tips">
-            <p>💡 点击状态栏的猫咪图标可以查看日报和设置</p>
-            <p>💡 右键点击可以快速让猫咪"安静"</p>
+            <p>💡 点击状态栏图标可以查看日报和设置</p>
+            <p>💡 右键点击可以快速开关提醒</p>
           </div>
           <button className="btn-primary" onClick={onComplete}>
-            开始工作吧 😺
+            开始工作
           </button>
         </div>
       )}

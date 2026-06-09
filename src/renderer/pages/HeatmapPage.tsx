@@ -22,10 +22,10 @@ export function HeatmapPage() {
       const uniqueDates = new Set(data.map(d => d.date));
       const activeDays = uniqueDates.size;
       setTotalStats({
-        eventCount: stats.eventCount,
+        eventCount: stats.insightCount,
         focusMinutes: stats.focusMinutes,
         activeDays,
-        dailyAvg: activeDays > 0 ? Math.round(stats.eventCount / activeDays) : 0,
+        dailyAvg: activeDays > 0 ? Math.round(stats.insightCount / activeDays) : 0,
       });
     } finally { setLoading(false); }
   }, [startDate, endDate]);
@@ -37,7 +37,7 @@ export function HeatmapPage() {
   return (
     <div>
       <h1 className="page-title">时段热力图</h1>
-      <p className="page-subtitle">查看多时段工作热力分布，直观了解工作节奏</p>
+      <p className="page-subtitle">你的时间流向，决定了你的成长方向 🐾</p>
 
       <div className="date-range-row">
         <input type="date" className="date-input" value={startDate} onChange={e => setStartDate(e.target.value)} />
@@ -67,7 +67,7 @@ export function HeatmapPage() {
             <div className="heatmap-row" key={group.date}>
               <div className="heatmap-label">
                 <strong>{humanDate(group.date)}</strong>
-                <span className="heatmap-label-sub">{group.totalCount}条·{fmtHours(group.totalCount * 0.5)}</span>
+                <span className="heatmap-label-sub">{group.totalCount}条记录</span>
               </div>
               <div className="heatmap-cells">
                 {Array.from({ length: 24 }, (_, h) => {
@@ -95,13 +95,18 @@ export function HeatmapPage() {
   );
 }
 
-function fmtDate(d: Date): string { return d.toISOString().slice(0, 10); }
+function fmtDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = (d.getMonth() + 1).toString().padStart(2, '0');
+  const day = d.getDate().toString().padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 function fmtHours(m: number): string { return `${(m / 60).toFixed(1)}h`; }
 
 function getHeatLevel(c: number): string {
-  if (c === 0) return 'heat-0'; if (c <= 5) return 'heat-1'; if (c <= 15) return 'heat-2';
-  if (c <= 30) return 'heat-3'; if (c <= 50) return 'heat-4'; if (c <= 70) return 'heat-5';
-  if (c <= 90) return 'heat-6'; return 'heat-7';
+  if (c === 0) return 'heat-0'; if (c <= 2) return 'heat-1'; if (c <= 5) return 'heat-2';
+  if (c <= 8) return 'heat-3'; if (c <= 12) return 'heat-4'; if (c <= 18) return 'heat-5';
+  if (c <= 25) return 'heat-6'; return 'heat-7';
 }
 
 function humanDate(ds: string): string {

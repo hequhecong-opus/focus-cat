@@ -109,8 +109,8 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         <h3>🐾 教练陪伴</h3>
         <div className="setting-item setting-toggle">
           <div>
-            <div className="setting-label">猫咪提醒</div>
-            <div className="setting-desc">心流被打断时猫咪会轻轻喵你</div>
+            <div className="setting-label">专注提醒</div>
+            <div className="setting-desc">检测到走神或久坐时，发送提醒</div>
           </div>
           <label className="toggle-switch">
             <input type="checkbox" checked={advisorEnabled} onChange={handleToggleAdvisor} />
@@ -127,12 +127,12 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </div>
         <div className="setting-item">
           <div className="setting-label">数据存储</div>
-          <div className="setting-value">~/.flowcoach/</div>
+          <div className="setting-value">~/.focuscat/</div>
         </div>
         <div className="about-privacy">
-          <p>🔒 所有行为数据仅存储在本地</p>
-          <p>📊 日报通过 Qwen API 生成（截屏数据经压缩后发送）</p>
-          <p>🐱 不记录键盘内容，不记录剪贴板内容</p>
+          <p>🔒 所有数据仅存本地，不会上传到任何服务器</p>
+          <p>📊 日报通过 Qwen API 生成，仅发送压缩后的屏幕摘要</p>
+          <p>🛡️ 不记录键盘输入内容，不读取剪贴板</p>
         </div>
       </div>
     </div>

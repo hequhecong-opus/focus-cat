@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { DailyReport } from '../../shared/types';
 
 export function TodayPage() {
-  const [stats, setStats] = useState({ eventCount: 0, focusMinutes: 0, topActivity: null as string | null });
+  const [stats, setStats] = useState({ eventCount: 0, insightCount: 0, focusMinutes: 0, topActivity: null as string | null });
   const [report, setReport] = useState<DailyReport | null>(null);
   const [heatmapData, setHeatmapData] = useState<Array<{ date: string; hour: number; count: number }>>([]);
   const [loading, setLoading] = useState(true);
@@ -36,21 +36,16 @@ export function TodayPage() {
     } finally { setGenerating(false); }
   };
 
-  if (loading) return <div className="loading-state">😺 加载中...</div>;
+  if (loading) return <div className="loading-state">加载中...</div>;
 
   return (
     <div>
-      <h1 className="page-title">今日工作</h1>
+      <h1 className="page-title">今日概览</h1>
       <div className="today-hero">
         <div className="today-hero-emoji">🐱</div>
         <div>
-          <div className="today-hero-title">你只管工作，日报交给我</div>
-          <div className="today-hero-desc">静默记录工作轨迹，AI 帮你写好每一份日报。不再为写汇报发愁。</div>
-          <div className="today-privacy-tags">
-            <span className="today-privacy-tag">🔒 截图分析后即刻销毁</span>
-            <span className="today-privacy-tag">• 数据仅存本地，不上传云端</span>
-            <span className="today-privacy-tag">• 你的工作内容只属于你</span>
-          </div>
+          <div className="today-hero-title">你专注工作，日报自动生成</div>
+          <div className="today-hero-desc">基于屏幕快照和活动记录，AI 帮你整理今天的工作内容。所有数据仅存本地。</div>
         </div>
       </div>
 
@@ -61,16 +56,87 @@ export function TodayPage() {
             {generating ? '生成中...' : '生成日报'}
           </button>
         </div>
-        <p className="today-overview-text">{report ? report.narrative : '还没有足够的数据生成概览，专注喵正在安静观察中...'}</p>
+        <p className="today-overview-text">{report ? report.narrative : '数据收集中，稍后自动生成工作概览'}</p>
         <div className="stats-row" style={{ marginTop: 16 }}>
-          <div className="stat-item"><div className="stat-value">{stats.eventCount}</div><div className="stat-label">记录条数</div></div>
+          <div className="stat-item"><div className="stat-value">{stats.insightCount}</div><div className="stat-label">记录条数</div></div>
           <div className="stat-item"><div className="stat-value">{formatHours(stats.focusMinutes)}</div><div className="stat-label">专注时长</div></div>
           <div className="stat-item"><div className="stat-value">{activityLabel(stats.topActivity)}</div><div className="stat-label">主要工作</div></div>
         </div>
       </div>
 
+      {report && <ReportDetail report={report} />}
+
       <MiniHeatmap data={heatmapData} />
     </div>
+  );
+}
+
+function ReportDetail({ report }: { report: DailyReport }) {
+  const hasTimeline = report.workTimeline && report.workTimeline.length > 0;
+  const hasDiagnosis = report.diagnosis && report.diagnosis.length > 0;
+  const hasSuggestions = report.structuredSuggestions && report.structuredSuggestions.length > 0;
+
+  if (!hasTimeline && !hasDiagnosis && !hasSuggestions) return null;
+
+  const categoryColors: Record<string, string> = {
+    deep_work: '#4caf50', communication: '#ff9800', browsing: '#2196f3', break: '#9e9e9e', other: '#607d8b',
+  };
+  const categoryLabels: Record<string, string> = {
+    deep_work: '深度工作', communication: '沟通', browsing: '浏览', break: '休息', other: '其他',
+  };
+
+  return (
+    <>
+      {hasTimeline && (
+        <div className="report-section">
+          <h3 className="section-title">工作流水线</h3>
+          <div className="report-timeline">
+            {report.workTimeline!.map((item, i) => (
+              <div className="report-timeline-item" key={i}>
+                <div className="report-tl-time">{item.timeRange}</div>
+                <div className="report-tl-dot" style={{ backgroundColor: categoryColors[item.category] || '#607d8b' }} />
+                <div className="report-tl-content">
+                  <div className="report-tl-activity">{item.activity}</div>
+                  <span className="report-tl-tag" style={{ color: categoryColors[item.category] || '#607d8b' }}>
+                    {categoryLabels[item.category] || item.category}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hasDiagnosis && (
+        <div className="report-section">
+          <h3 className="section-title">问题诊断</h3>
+          <div className="report-diagnosis-list">
+            {report.diagnosis!.map((item, i) => (
+              <div className="report-diagnosis-card" key={i}>
+                <div className="diagnosis-problem">⚠️ {item.problem}</div>
+                <div className="diagnosis-evidence">{item.evidence}</div>
+                <div className="diagnosis-impact">💥 {item.impact}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hasSuggestions && (
+        <div className="report-section">
+          <h3 className="section-title">明日提效建议</h3>
+          <div className="report-suggestions-list">
+            {report.structuredSuggestions!.map((item, i) => (
+              <div className="report-suggestion-card" key={i}>
+                <div className="suggestion-action">✅ {item.action}</div>
+                <div className="suggestion-reason">{item.reason}</div>
+                <div className="suggestion-effect">📈 预期效果：{item.expectedEffect}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -100,7 +166,7 @@ function MiniHeatmap({ data }: { data: Array<{ date: string; hour: number; count
           <div className="heatmap-row" key={date}>
             <div className="heatmap-label">
               <strong>{humanDate(date)}</strong>
-              <span className="heatmap-label-sub">{totalCount}条·{formatHours(totalCount * 0.5)}</span>
+              <span className="heatmap-label-sub">{totalCount}条记录</span>
             </div>
             <div className="heatmap-cells">
               {Array.from({ length: 24 }, (_, h) => {
@@ -131,7 +197,7 @@ function humanDate(ds: string): string {
   return ['周日','周一','周二','周三','周四','周五','周六'][t.getDay()];
 }
 function getHeatLevel(c: number): string {
-  if (c === 0) return 'heat-0'; if (c <= 5) return 'heat-1'; if (c <= 15) return 'heat-2';
-  if (c <= 30) return 'heat-3'; if (c <= 50) return 'heat-4'; if (c <= 70) return 'heat-5';
-  if (c <= 90) return 'heat-6'; return 'heat-7';
+  if (c === 0) return 'heat-0'; if (c <= 2) return 'heat-1'; if (c <= 5) return 'heat-2';
+  if (c <= 8) return 'heat-3'; if (c <= 12) return 'heat-4'; if (c <= 18) return 'heat-5';
+  if (c <= 25) return 'heat-6'; return 'heat-7';
 }

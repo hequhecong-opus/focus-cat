@@ -180,20 +180,24 @@ function createMainWindow(page: string): void {
     return;
   }
 
-  const { width: screenWidth } = screen.getPrimaryDisplay().workAreaSize;
+  const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const windowWidth = 1200;
+  const windowHeight = 800;
 
   mainWindow = new BrowserWindow({
-    width: 480,
-    height: 640,
-    x: screenWidth - 500,
-    y: 40,
+    width: windowWidth,
+    height: windowHeight,
+    x: Math.round((screenWidth - windowWidth) / 2),
+    y: Math.round((screenHeight - windowHeight) / 2),
     frame: true,
     titleBarStyle: 'hiddenInset',
-    resizable: false,
-    skipTaskbar: true,
+    resizable: true,
+    minWidth: 900,
+    minHeight: 600,
+    skipTaskbar: false,
     alwaysOnTop: false,
     transparent: false,
-    backgroundColor: '#1a1a2e',
+    backgroundColor: '#ffffff',
     title: '专注喵',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

@@ -166,8 +166,8 @@ export function DashboardPage({ onSettings }: DashboardPageProps) {
         ) : (
           <div className="empty-report">
             <div className="empty-emoji">😺</div>
-            <p>还没有日报数据喵~</p>
-            <p className="empty-hint">专注喵正在安静地观察你的工作模式，今晚 21:00 会生成第一份日报。</p>
+            <p>暂无日报数据</p>
+            <p className="empty-hint">工作数据收集中，今晚 21:00 会生成第一份日报</p>
           </div>
         )}
       </div>

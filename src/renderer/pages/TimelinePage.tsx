@@ -37,7 +37,7 @@ export function TimelinePage() {
   return (
     <div>
       <h1 className="page-title">工作时间线</h1>
-      <p className="page-subtitle">查看全天工作活动轨迹，了解时间都花在了哪里</p>
+      <p className="page-subtitle">回顾每一段工作，看看时间花在了哪里</p>
 
       <div className="date-range-row">
         <input type="date" className="date-input" value={startDate} onChange={e => setStartDate(e.target.value)} />
@@ -62,13 +62,16 @@ export function TimelinePage() {
       </div>
 
       {loading ? <div className="loading-state">加载中...</div> : entries.length === 0 ? (
-        <div className="empty-state"><div className="empty-emoji">🐱</div><p>还没有活动记录喵~</p><p className="empty-hint">专注喵正在安静观察你的工作</p></div>
+        <div className="empty-state"><div className="empty-emoji">📭</div><p>这段时间还没有记录</p><p className="empty-hint">开始工作后会自动记录</p></div>
       ) : (
         <div className="timeline-list">
           {entries.map((entry, i) => (
             <div className="timeline-entry" key={i}>
               <div className="timeline-time">{fmtTime(entry.timestamp)}</div>
-              <div className="timeline-card" style={{ borderLeftColor: tagColor(entry.primaryActivity) }}>
+              <div className="timeline-dot-line">
+                <div className="timeline-dot" style={{ background: tagColor(entry.primaryActivity) }} />
+              </div>
+              <div className="timeline-card">
                 <div className="timeline-card-text">{entry.activityDetail}</div>
                 <div className="timeline-card-footer">
                   <span className={`timeline-tag tag-${entry.primaryActivity}`}>{actLabel(entry.primaryActivity)}</span>
@@ -83,7 +86,12 @@ export function TimelinePage() {
   );
 }
 
-function fmtDate(d: Date): string { return d.toISOString().slice(0, 10); }
+function fmtDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = (d.getMonth() + 1).toString().padStart(2, '0');
+  const day = d.getDate().toString().padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 function fmtTime(ts: number): string { const d = new Date(ts); return `${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}:${d.getSeconds().toString().padStart(2,'0')}`; }
 function fmtHours(m: number): string { return `${(m / 60).toFixed(1)}h`; }
 function fmtRange(a: number | null, b: number | null): string {

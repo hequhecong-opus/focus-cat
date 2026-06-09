@@ -1,6 +1,6 @@
 import { ipcMain, shell } from 'electron';
 import { getApiKey, saveApiKey, deleteApiKey, validateApiKey } from './ai-service';
-import { getDailyReport, getRecentReports } from './database';
+import { getDailyReport, getRecentReports, getTimelineEntries, getHeatmapData, getTodayStats } from './database';
 import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 
@@ -61,6 +61,21 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
       durationMinutes: Math.round(flowMachine.getStateDurationMinutes()),
       flowDurationMinutes: Math.round(flowMachine.getFlowDurationMinutes()),
     };
+  });
+
+  // 时间线数据
+  ipcMain.handle('timeline:entries', (_event, startTs: number, endTs: number) => {
+    return getTimelineEntries(startTs, endTs);
+  });
+
+  // 热力图数据
+  ipcMain.handle('heatmap:data', (_event, startTs: number, endTs: number) => {
+    return getHeatmapData(startTs, endTs);
+  });
+
+  // 今日统计
+  ipcMain.handle('today:stats', (_event, startTs: number, endTs: number) => {
+    return getTodayStats(startTs, endTs);
   });
 
   // 猫咪提示开关

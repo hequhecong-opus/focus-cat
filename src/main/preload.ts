@@ -19,6 +19,15 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 心流状态
   getFlowState: () => ipcRenderer.invoke('flow:state'),
 
+  // 时间线
+  getTimelineEntries: (startTs: number, endTs: number) => ipcRenderer.invoke('timeline:entries', startTs, endTs),
+
+  // 热力图
+  getHeatmapData: (startTs: number, endTs: number) => ipcRenderer.invoke('heatmap:data', startTs, endTs),
+
+  // 今日统计
+  getTodayStats: (startTs: number, endTs: number) => ipcRenderer.invoke('today:stats', startTs, endTs),
+
   // 猫咪提示开关
   setAdvisorEnabled: (enabled: boolean) => ipcRenderer.invoke('advisor:set-enabled', enabled),
 

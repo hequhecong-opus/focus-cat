@@ -11,6 +11,9 @@ interface FocusCatApi {
   getRecentReports: (limit?: number) => Promise<DailyReport[]>;
   generateReportNow: () => Promise<boolean>;
   getFlowState: () => Promise<{ state: FlowState; durationMinutes: number; flowDurationMinutes: number }>;
+  getTimelineEntries: (startTs: number, endTs: number) => Promise<Array<{ timestamp: number; primaryActivity: string; activityDetail: string; contentCategory: string }>>;
+  getHeatmapData: (startTs: number, endTs: number) => Promise<Array<{ date: string; hour: number; count: number }>>;
+  getTodayStats: (startTs: number, endTs: number) => Promise<{ eventCount: number; insightCount: number; firstEventTs: number | null; lastEventTs: number | null; focusMinutes: number; topActivity: string | null }>;
   setAdvisorEnabled: (enabled: boolean) => Promise<boolean>;
   onNavigate: (callback: (page: string) => void) => void;
 }

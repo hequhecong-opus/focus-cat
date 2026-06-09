@@ -426,6 +426,90 @@ export function endFlowSession(sessionId: number, endTime: number, durationMinut
     .run(endTime, durationMinutes, interruptions, sessionId);
 }
 
+/** 获取时间线数据 */
+export function getTimelineEntries(startTs: number, endTs: number) {
+  const db = getDatabase();
+  const rows = db.prepare(
+    'SELECT timestamp, primary_activity, activity_detail, content_category FROM screenshot_insights WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp DESC'
+  ).all(startTs, endTs) as Array<{
+    timestamp: number;
+    primary_activity: string;
+    activity_detail: string;
+    content_category: string;
+  }>;
+  return rows.map(row => ({
+    timestamp: row.timestamp,
+    primaryActivity: row.primary_activity,
+    activityDetail: row.activity_detail,
+    contentCategory: row.content_category,
+  }));
+}
+
+/** 获取热力图聚合数据（按小时聚合） */
+export function getHeatmapData(startTs: number, endTs: number) {
+  const db = getDatabase();
+  const rows = db.prepare(`
+    SELECT 
+      strftime('%Y-%m-%d', timestamp/1000, 'unixepoch', 'localtime') as date,
+      cast(strftime('%H', timestamp/1000, 'unixepoch', 'localtime') as integer) as hour,
+      count(*) as count
+    FROM window_events
+    WHERE timestamp BETWEEN ? AND ?
+    GROUP BY date, hour
+    ORDER BY date ASC, hour ASC
+  `).all(startTs, endTs) as Array<{
+    date: string;
+    hour: number;
+    count: number;
+  }>;
+  return rows;
+}
+
+/** 获取今日统计概要 */
+export function getTodayStats(startTs: number, endTs: number) {
+  const db = getDatabase();
+  
+  // 获取事件计数
+  const eventCount = db.prepare(
+    'SELECT COUNT(*) as count FROM window_events WHERE timestamp BETWEEN ? AND ?'
+  ).get(startTs, endTs) as { count: number };
+  
+  // 获取洞察计数
+  const insightCount = db.prepare(
+    'SELECT COUNT(*) as count FROM screenshot_insights WHERE timestamp BETWEEN ? AND ?'
+  ).get(startTs, endTs) as { count: number };
+  
+  // 获取最早和最晚事件时间戳
+  const timeRange = db.prepare(
+    'SELECT MIN(timestamp) as firstEventTs, MAX(timestamp) as lastEventTs FROM window_events WHERE timestamp BETWEEN ? AND ?'
+  ).get(startTs, endTs) as { firstEventTs: number | null; lastEventTs: number | null };
+  
+  // 获取专注时长（键盘事件数 * 0.5 分钟）
+  const keyboardCount = db.prepare(
+    'SELECT COUNT(*) as count FROM keyboard_events WHERE timestamp BETWEEN ? AND ?'
+  ).get(startTs, endTs) as { count: number };
+  const focusMinutes = Math.round(keyboardCount.count * 0.5);
+  
+  // 获取最频繁的主要活动
+  const topActivityRow = db.prepare(`
+    SELECT primary_activity as topActivity
+    FROM screenshot_insights
+    WHERE timestamp BETWEEN ? AND ?
+    GROUP BY primary_activity
+    ORDER BY COUNT(*) DESC
+    LIMIT 1
+  `).get(startTs, endTs) as { topActivity: string } | undefined;
+  
+  return {
+    eventCount: eventCount.count,
+    insightCount: insightCount.count,
+    firstEventTs: timeRange.firstEventTs,
+    lastEventTs: timeRange.lastEventTs,
+    focusMinutes,
+    topActivity: topActivityRow?.topActivity || null,
+  };
+}
+
 export function closeDatabase(): void {
   if (database) {
     database.close();

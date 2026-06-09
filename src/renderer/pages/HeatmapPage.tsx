@@ -1,0 +1,135 @@
+import React, { useState, useEffect, useCallback } from 'react';
+
+interface HeatmapCell { date: string; hour: number; count: number; }
+
+export function HeatmapPage() {
+  const [startDate, setStartDate] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 6); return fmtDate(d); });
+  const [endDate, setEndDate] = useState(() => fmtDate(new Date()));
+  const [heatmapData, setHeatmapData] = useState<HeatmapCell[]>([]);
+  const [totalStats, setTotalStats] = useState({ eventCount: 0, focusMinutes: 0, activeDays: 0, dailyAvg: 0 });
+  const [loading, setLoading] = useState(true);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const startTs = new Date(startDate + 'T00:00:00').getTime();
+      const endTs = new Date(endDate + 'T23:59:59.999').getTime();
+      const [data, stats] = await Promise.all([
+        window.focusCatApi.getHeatmapData(startTs, endTs),
+        window.focusCatApi.getTodayStats(startTs, endTs),
+      ]);
+      setHeatmapData(data);
+      const uniqueDates = new Set(data.map(d => d.date));
+      const activeDays = uniqueDates.size;
+      setTotalStats({
+        eventCount: stats.eventCount,
+        focusMinutes: stats.focusMinutes,
+        activeDays,
+        dailyAvg: activeDays > 0 ? Math.round(stats.eventCount / activeDays) : 0,
+      });
+    } finally { setLoading(false); }
+  }, [startDate, endDate]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  const dateGroups = groupByDate(heatmapData, startDate, endDate);
+
+  return (
+    <div>
+      <h1 className="page-title">时段热力图</h1>
+      <p className="page-subtitle">查看多时段工作热力分布，直观了解工作节奏</p>
+
+      <div className="date-range-row">
+        <input type="date" className="date-input" value={startDate} onChange={e => setStartDate(e.target.value)} />
+        <span className="date-separator">至</span>
+        <input type="date" className="date-input" value={endDate} onChange={e => setEndDate(e.target.value)} />
+      </div>
+
+      <div className="stats-row">
+        <div className="stat-item"><div className="stat-value">{totalStats.eventCount}</div><div className="stat-label">记录条数</div></div>
+        <div className="stat-item"><div className="stat-value">{fmtHours(totalStats.focusMinutes)}</div><div className="stat-label">专注时长</div></div>
+        <div className="stat-item"><div className="stat-value">{totalStats.activeDays}</div><div className="stat-label">活跃天数</div></div>
+        <div className="stat-item"><div className="stat-value">{totalStats.dailyAvg}</div><div className="stat-label">日均记录</div></div>
+      </div>
+
+      {loading ? <div className="loading-state">加载中...</div> : (
+        <div className="heatmap-container">
+          <div className="heatmap-header">
+            <h3>时段记录</h3>
+            <div className="heatmap-legend">
+              <span>少</span>
+              {[0,1,2,3,4,5,6,7].map(l => <span key={l} className={`heatmap-legend-block heat-${l}`} />)}
+              <span>多</span>
+            </div>
+          </div>
+
+          {dateGroups.map(group => (
+            <div className="heatmap-row" key={group.date}>
+              <div className="heatmap-label">
+                <strong>{humanDate(group.date)}</strong>
+                <span className="heatmap-label-sub">{group.totalCount}条·{fmtHours(group.totalCount * 0.5)}</span>
+              </div>
+              <div className="heatmap-cells">
+                {Array.from({ length: 24 }, (_, h) => {
+                  const count = group.hours[h] || 0;
+                  return (
+                    <div key={h} className={`heatmap-cell ${getHeatLevel(count)}`}
+                      title={`${group.date} ${h}:00 - ${count}条`}
+                      data-count={count > 0 ? '' : undefined}>
+                      {count > 0 ? count : ''}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+
+          <div className="heatmap-time-axis">
+            {Array.from({ length: 24 }, (_, h) => (
+              <span key={h} className="heatmap-time-label">{h % 3 === 0 ? `${h}:00` : ''}</span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function fmtDate(d: Date): string { return d.toISOString().slice(0, 10); }
+function fmtHours(m: number): string { return `${(m / 60).toFixed(1)}h`; }
+
+function getHeatLevel(c: number): string {
+  if (c === 0) return 'heat-0'; if (c <= 5) return 'heat-1'; if (c <= 15) return 'heat-2';
+  if (c <= 30) return 'heat-3'; if (c <= 50) return 'heat-4'; if (c <= 70) return 'heat-5';
+  if (c <= 90) return 'heat-6'; return 'heat-7';
+}
+
+function humanDate(ds: string): string {
+  const today = new Date(); today.setHours(0,0,0,0);
+  const t = new Date(ds + 'T00:00:00');
+  const diff = Math.round((today.getTime() - t.getTime()) / 86400000);
+  if (diff === 0) return '今天'; if (diff === 1) return '昨天';
+  const d = t.getDate().toString().padStart(2, '0');
+  const m = (t.getMonth() + 1).toString().padStart(2, '0');
+  return `${m}-${d}`;
+}
+
+interface DateGroup { date: string; hours: Record<number, number>; totalCount: number; }
+
+function groupByDate(data: HeatmapCell[], startDate: string, endDate: string): DateGroup[] {
+  const dateMap = new Map<string, Record<number, number>>();
+  for (const item of data) {
+    if (!dateMap.has(item.date)) dateMap.set(item.date, {});
+    dateMap.get(item.date)![item.hour] = item.count;
+  }
+  const groups: DateGroup[] = [];
+  const cursor = new Date(startDate + 'T00:00:00');
+  const end = new Date(endDate + 'T00:00:00');
+  while (cursor <= end) {
+    const ds = fmtDate(cursor);
+    const hours = dateMap.get(ds) || {};
+    groups.push({ date: ds, hours, totalCount: Object.values(hours).reduce((s, c) => s + c, 0) });
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return groups;
+}

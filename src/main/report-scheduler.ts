@@ -261,7 +261,7 @@ function calculateProjectTime(insights: ScreenshotInsight[]): Record<string, num
 function calculateActivityDistribution(insights: ScreenshotInsight[]): Record<string, number> {
   const activityMinutes: Record<string, number> = {};
   const activityLabels: Record<string, string> = {
-    coding: '编码', reading_docs: '阅读文档', browsing: '浏览', chatting: '聊天',
+    coding: '编码', ai_collab: 'AI 协作', reading_docs: '阅读文档', browsing: '浏览', chatting: '聊天',
     meeting: '会议', designing: '设计', debugging: '调试', idle: '空闲',
     entertainment: '娱乐', unknown: '其他',
   };

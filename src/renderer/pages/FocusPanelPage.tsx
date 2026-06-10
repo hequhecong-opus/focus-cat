@@ -119,6 +119,6 @@ function fmtTime(ts: number): string {
 }
 
 function activityLabel(a: string | null): string {
-  const m: Record<string, string> = { coding: '开发', browsing: '浏览', chatting: '沟通', designing: '设计', reading_docs: '阅读', debugging: '调试', meeting: '会议', idle: '空闲', entertainment: '娱乐', unknown: '--' };
+  const m: Record<string, string> = { coding: '开发', ai_collab: 'AI 协作', browsing: '浏览', chatting: '沟通', designing: '设计', reading_docs: '阅读', debugging: '调试', meeting: '会议', idle: '空闲', entertainment: '娱乐', unknown: '--' };
   return a ? m[a] || a : '--';
 }

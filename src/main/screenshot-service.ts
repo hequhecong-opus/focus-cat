@@ -160,7 +160,7 @@ export class ScreenshotService extends EventEmitter {
 ${historyContext}
 严格按以下 JSON 格式输出，不要输出其他内容：
 {
-  "primaryActivity": "coding|reading_docs|browsing|chatting|meeting|designing|debugging|idle|entertainment|unknown",
+  "primaryActivity": "coding|ai_collab|reading_docs|browsing|chatting|meeting|designing|debugging|idle|entertainment|unknown",
   "activityDetail": "简要描述用户在做什么（50字以内，要具体，可结合上下文推理）",
   "projectName": "项目名或null",
   "contentCategory": "deep_work|shallow_work|communication|entertainment|unknown",
@@ -176,7 +176,10 @@ ${historyContext}
     如果是 coding/debugging：
     "codingContext": {"fileName": "当前编辑的文件名", "language": "编程语言", "taskDescription": "正在实现/修改什么功能（尽量具体）"}
     
-    如果是 chatting：
+    如果是 ai_collab（与 AI Agent 对话/协作，如 Aone Copilot Agent、Qoder、Qoder Work）：
+    "aiCollabContext": {"tool": "AI工具名称", "taskDescription": "正在让AI协助做什么"}
+    
+    如果是 chatting（仅指与人的沟通，如钉钉/微信/Slack）：
     "chatContext": {"chatTarget": "对话对象或群名", "topic": "讨论的主题内容"}
     
     如果是 browsing/entertainment：

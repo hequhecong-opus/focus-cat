@@ -68,7 +68,7 @@ export interface ClipboardFlowEvent {
 /** 截屏 VLM 理解结果 */
 export interface ScreenshotInsight {
   timestamp: number;
-  primaryActivity: 'coding' | 'reading_docs' | 'browsing' | 'chatting' | 'meeting' | 'designing' | 'debugging' | 'idle' | 'entertainment' | 'unknown';
+  primaryActivity: 'coding' | 'ai_collab' | 'reading_docs' | 'browsing' | 'chatting' | 'meeting' | 'designing' | 'debugging' | 'idle' | 'entertainment' | 'unknown';
   activityDetail: string;
   projectName: string | null;
   contentCategory: WorkMode | 'entertainment' | 'unknown';

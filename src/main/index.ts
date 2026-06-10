@@ -277,7 +277,7 @@ app.on('activate', () => {
   if (mainWindow) {
     mainWindow.show();
     mainWindow.focus();
-  } else {
+  } else if (app.isReady()) {
     createMainWindow('dashboard');
   }
 });

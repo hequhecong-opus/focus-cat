@@ -43,14 +43,22 @@ export class AgentTaskMonitor {
   /** 执行一轮巡检：扫描 → 检测异常 → 检测状态变更 → 通知 */
   patrol(): void {
     const tasks = this.scanTasks();
+    const inProgress = tasks.filter(t => t.status === '运作中' || t.status === '重试中');
+    console.log(`[AgentTaskMonitor] patrol: ${tasks.length} tasks, ${inProgress.length} in progress`);
+
     if (tasks.length === 0) return;
 
     this.detectStatusChanges(tasks);
     const anomalies = this.detectAnomalies(tasks);
 
+    if (anomalies.length > 0) {
+      console.log(`[AgentTaskMonitor] ${anomalies.length} anomalies detected:`, anomalies.map(a => `${a.type}:${a.taskId}`).join(', '));
+    }
+
     for (const anomaly of anomalies) {
       if (this.shouldAlert(anomaly)) {
         this.markAlerted(anomaly);
+        console.log(`[AgentTaskMonitor] Alerting: ${anomaly.type} ${anomaly.taskId} "${anomaly.summary}"`);
         if (this.onAnomaly) {
           this.onAnomaly(anomaly);
         }

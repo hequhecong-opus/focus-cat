@@ -504,11 +504,17 @@ const FLOW_EVAL_SYSTEM_PROMPT = `你是一个心流状态分析专家。根据�
 4. **短暂IM查看可容忍**：快速查看工作消息并回来不算打断
 5. **多任务切换才算真正退出心流**：频繁在不相关任务间切换（如一边写代码一边回消息一边看文档）
 
+flowDescription 核心要求：
+- 必须是**用户视角正在做的事情/项目目标**，而不是工具或活动类型
+- 好的示例：「升级专注喵」「升级社媒矩阵账号Agent」「排查订单超时问题」
+- 坏的示例：「AI协作开发」「深度工作」「代码编写」「IDEA编程」
+- 从截屏内容和项目名推断用户在做什么事，用自然语言概括
+
 严格按以下 JSON 格式输出，不要输出其他内容：
 {
   "isInFlow": true/false,
   "confidence": "high/medium/low",
-  "flowDescription": "简短描述当前心流任务（15字以内，如'focus-cat 前端开发'）",
+  "flowDescription": "用户正在做的事（15字以内，如'升级专注喵'、'排查登录异常'）",
   "reasoning": "判断理由（50字以内）"
 }`;
 
@@ -543,7 +549,7 @@ function buildFlowEvalPrompt(context: FlowEvalContext): string {
     prompt += `- 项目: ${context.latestInsight.projectName || '未知'}\n\n`;
   }
 
-  prompt += `请判断用户${context.evaluationTrigger === 'entering_flow' ? '是否进入了心流' : '是否真的退出了心流'}，并给出心流任务描述。`;
+  prompt += `请判断用户${context.evaluationTrigger === 'entering_flow' ? '是否进入了心流' : '是否真的退出了心流'}。flowDescription 请描述用户正在做的具体事情（如"升级专注喵"），而不是活动类型（如"AI协作"）。`;
   return prompt;
 }
 

@@ -318,12 +318,13 @@ export class FlowStateMachine extends EventEmitter {
     return Date.now() - this.lastEvalTime >= CONFIG.evalMinIntervalMs;
   }
 
-  /** 本地降级：基于截屏分析生成简单描述 */
+  /** 本地降级：基于截屏分析生成事情维度的描述 */
   private buildLocalFallbackDescription(): string {
     if (this.latestInsight) {
       const project = this.latestInsight.projectName;
       const detail = this.latestInsight.activityDetail;
-      if (project) return `${project} 开发`;
+      // 优先用项目名（更贴近"在做什么事"）
+      if (project) return project;
       if (detail && detail.length <= 20) return detail;
     }
     return '深度工作';

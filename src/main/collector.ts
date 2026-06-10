@@ -181,6 +181,9 @@ export class Collector {
   }
 
   private startFlowTick(): void {
+    // 启动后 60 秒执行首次巡检，不等 5 分钟
+    setTimeout(() => this.taskMonitor.patrol(), 60 * 1000);
+
     this.tickInterval = setInterval(() => {
       this.flowMachine.tick();
       this.tickCount++;

@@ -34,9 +34,9 @@ systemMonitor.start()
 browserMonitor.start()
 clipboardMonitor.start()
 
-// 定时截屏（每 60 秒）
+// 定时截屏（每 30 秒）
 let screenshotTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-screenshotTimer.schedule(deadline: .now() + 10.0, repeating: 60.0)
+screenshotTimer.schedule(deadline: .now() + 10.0, repeating: 30.0)
 screenshotTimer.setEventHandler {
     screenCapturer.capture()
 }

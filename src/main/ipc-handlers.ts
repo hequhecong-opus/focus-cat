@@ -94,6 +94,11 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
   ipcMain.handle('agent-task:summary', () => {
     return collector.getTaskMonitor().getTaskSummary();
   });
+
+  // AgentTask 完整分析（含 LLM 归类 + 统计）
+  ipcMain.handle('agent-task:analysis', async () => {
+    return collector.getTaskMonitor().getTaskAnalysis();
+  });
 }
 
 function maskApiKey(key: string): string {

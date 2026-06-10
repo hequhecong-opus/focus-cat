@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // AgentTask 任务汇总
   getAgentTaskSummary: () => ipcRenderer.invoke('agent-task:summary'),
 
+  // AgentTask 完整分析（含 LLM 归类 + 统计）
+  getAgentTaskAnalysis: () => ipcRenderer.invoke('agent-task:analysis'),
+
   // 导航事件监听
   onNavigate: (callback: (page: string) => void) => {
     ipcRenderer.on('navigate', (_event, page) => callback(page));

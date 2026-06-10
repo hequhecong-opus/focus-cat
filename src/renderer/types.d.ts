@@ -1,4 +1,4 @@
-import { DailyReport, FlowState, AgentTaskSummary } from '../shared/types';
+import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis } from '../shared/types';
 
 interface FocusCatApi {
   openExternal: (url: string) => Promise<boolean>;
@@ -17,6 +17,7 @@ interface FocusCatApi {
   setAdvisorEnabled: (enabled: boolean) => Promise<boolean>;
   getTodayAlerts: () => Promise<Array<{ timestamp: number; message: string; level: number }>>;
   getAgentTaskSummary: () => Promise<AgentTaskSummary>;
+  getAgentTaskAnalysis: () => Promise<AgentTaskAnalysis>;
   onNavigate: (callback: (page: string) => void) => void;
 }
 

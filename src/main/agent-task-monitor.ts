@@ -3,7 +3,9 @@ import path from 'path';
 import { app } from 'electron';
 import {
   AgentTaskEntry, AgentTaskCheckpoint, AgentTaskAnomaly, AgentTaskSummary,
+  AgentTaskAnalysis, AgentTaskDetail, ProjectTaskGroup, TaskClassification,
 } from '../shared/types';
+import { classifyAgentTasks } from './ai-service';
 
 /** 任务卡死阈值（毫秒）：运作中超过 2 小时视为异常 */
 const STUCK_THRESHOLD_MS = 2 * 60 * 60 * 1000;
@@ -172,6 +174,115 @@ export class AgentTaskMonitor {
       tasks,
       anomalies,
     };
+  }
+
+  /** 上次 LLM 归类缓存：避免频繁调用 */
+  private classificationCache: TaskClassification[] = [];
+  private lastClassifiedTaskIds: string = '';
+
+  /**
+   * 获取完整的任务分析（含 LLM 归类 + 统计）
+   * 供 AgentTask Tab 前端使用
+   */
+  async getTaskAnalysis(): Promise<AgentTaskAnalysis> {
+    const summary = this.getTaskSummary();
+    const { tasks } = summary;
+
+    // 计算每个任务的耗时和最后 checkpoint
+    const now = Date.now();
+    const taskDetails: AgentTaskDetail[] = tasks.map(task => {
+      const startMs = this.parseTimeToMs(task.startTime);
+      const endMs = task.endTime ? this.parseTimeToMs(task.endTime) : now;
+      const durationMinutes = startMs > 0 ? Math.round((endMs - startMs) / 60000) : 0;
+      const lastCheckpoint = this.getLastCheckpoint(task.taskFilePath);
+      return { taskId: task.taskId, projectName: '', durationMinutes, lastCheckpoint };
+    });
+
+    // LLM 归类（带缓存）
+    const currentTaskIds = tasks.map(t => t.taskId).sort().join(',');
+    let classifications = this.classificationCache;
+    if (currentTaskIds !== this.lastClassifiedTaskIds || classifications.length === 0) {
+      classifications = await classifyAgentTasks(tasks.map(t => t.summary));
+      this.classificationCache = classifications;
+      this.lastClassifiedTaskIds = currentTaskIds;
+    }
+
+    // 将归类结果绑定到 taskDetails
+    for (const detail of taskDetails) {
+      const task = tasks.find(t => t.taskId === detail.taskId);
+      const classification = task
+        ? classifications.find(c => c.taskSummary === task.summary)
+        : undefined;
+      detail.projectName = classification?.projectName || '未分类';
+    }
+
+    // 按项目分组统计
+    const projectGroups = this.buildProjectGroups(tasks, taskDetails, classifications);
+
+    // 整体统计
+    const completedTasks = tasks.filter(t => t.status === '运行成功' || t.status === '部分成功');
+    const completedDurations = taskDetails
+      .filter(d => completedTasks.some(t => t.taskId === d.taskId))
+      .map(d => d.durationMinutes);
+    const allDurations = taskDetails.map(d => d.durationMinutes).filter(d => d > 0);
+
+    const overallStats = {
+      totalTasks: tasks.length,
+      successRate: tasks.length > 0
+        ? Math.round((completedTasks.length / tasks.length) * 100)
+        : 0,
+      avgDurationMinutes: completedDurations.length > 0
+        ? Math.round(completedDurations.reduce((a, b) => a + b, 0) / completedDurations.length)
+        : 0,
+      longestTaskMinutes: allDurations.length > 0 ? Math.max(...allDurations) : 0,
+      totalWorkMinutes: allDurations.reduce((a, b) => a + b, 0),
+    };
+
+    return { summary, projectGroups, overallStats, taskDetails };
+  }
+
+  /** 按项目分组构建统计 */
+  private buildProjectGroups(
+    tasks: AgentTaskEntry[],
+    details: AgentTaskDetail[],
+    classifications: TaskClassification[]
+  ): ProjectTaskGroup[] {
+    const groupMap = new Map<string, { emoji: string; taskIds: string[]; durations: number[]; successCount: number; failedCount: number }>();
+
+    for (const task of tasks) {
+      const classification = classifications.find(c => c.taskSummary === task.summary);
+      const projectName = classification?.projectName || '未分类';
+      const projectEmoji = classification?.projectEmoji || '📦';
+
+      if (!groupMap.has(projectName)) {
+        groupMap.set(projectName, { emoji: projectEmoji, taskIds: [], durations: [], successCount: 0, failedCount: 0 });
+      }
+
+      const group = groupMap.get(projectName)!;
+      group.taskIds.push(task.taskId);
+
+      const detail = details.find(d => d.taskId === task.taskId);
+      if (detail && detail.durationMinutes > 0) {
+        group.durations.push(detail.durationMinutes);
+      }
+
+      if (task.status === '运行成功' || task.status === '部分成功') group.successCount++;
+      if (task.status === '多次重试失败') group.failedCount++;
+    }
+
+    return Array.from(groupMap.entries())
+      .map(([projectName, data]) => ({
+        projectName,
+        projectEmoji: data.emoji,
+        taskCount: data.taskIds.length,
+        successCount: data.successCount,
+        failedCount: data.failedCount,
+        avgDurationMinutes: data.durations.length > 0
+          ? Math.round(data.durations.reduce((a, b) => a + b, 0) / data.durations.length)
+          : 0,
+        taskIds: data.taskIds,
+      }))
+      .sort((a, b) => b.taskCount - a.taskCount);
   }
 
   // ===== 内部方法 =====

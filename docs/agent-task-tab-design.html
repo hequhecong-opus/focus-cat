@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AgentTask 监控 Tab 升级 - 系统设计</title>
+<style>
+  :root { --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #e2e8f0; --accent: #38bdf8; --green: #4ade80; --red: #f87171; --yellow: #fbbf24; --purple: #a78bfa; --orange: #fb923c; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, 'SF Pro', sans-serif; background: var(--bg); color: var(--text); line-height: 1.7; padding: 40px 20px; }
+  .container { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 28px; color: var(--accent); margin-bottom: 8px; }
+  h2 { font-size: 20px; color: var(--accent); margin: 32px 0 12px; border-left: 3px solid var(--accent); padding-left: 12px; }
+  h3 { font-size: 16px; color: var(--purple); margin: 20px 0 8px; }
+  .subtitle { color: #94a3b8; font-size: 14px; margin-bottom: 32px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin: 16px 0; }
+  .card-title { font-weight: 600; color: var(--accent); margin-bottom: 8px; }
+  code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 13px; color: var(--green); }
+  pre { background: #0f172a; padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.5; margin: 8px 0; }
+  ul, ol { padding-left: 20px; margin: 8px 0; }
+  li { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th { background: #0f172a; padding: 10px; text-align: left; border: 1px solid var(--border); color: var(--accent); }
+  td { padding: 10px; border: 1px solid var(--border); }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+  .tag-new { background: rgba(74,222,128,0.15); color: var(--green); }
+  .tag-mod { background: rgba(251,191,36,0.15); color: var(--yellow); }
+  .flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  .flow-step { background: var(--card); border: 1px solid var(--border); padding: 8px 14px; border-radius: 8px; font-size: 13px; }
+  .flow-arrow { color: var(--accent); font-weight: bold; }
+  .highlight { color: var(--yellow); font-weight: 600; }
+  .mockup { background: #f5f5f5; border-radius: 12px; padding: 24px; margin: 16px 0; color: #333; }
+  .mockup-title { font-size: 18px; font-weight: 600; margin-bottom: 16px; color: #333; }
+  .mockup-stats { display: flex; gap: 24px; margin-bottom: 20px; }
+  .mockup-stat { text-align: center; padding: 12px 20px; background: white; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .mockup-stat-value { font-size: 24px; font-weight: 700; }
+  .mockup-stat-label { font-size: 12px; color: #888; margin-top: 4px; }
+  .mockup-card { background: white; border-radius: 10px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+  .mockup-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>🐱 AgentTask 监控 Tab 升级</h1>
+<p class="subtitle">开设独立 Tab，展示往期 Agent Task 执行情况、统计分析、LLM 智能归类</p>
+
+<h2>1. 需求概述</h2>
+<div class="card">
+  <p>在专注喵侧边栏新增 <strong>Agent 任务</strong> Tab，提供以下能力：</p>
+  <ol>
+    <li><strong>概览统计</strong>：总任务数、成功率、平均执行时长、当前运行中数量</li>
+    <li><strong>项目维度归类</strong>：基于 LLM 分析，将任务按项目（如专注喵、社媒矩阵等）智能分组</li>
+    <li><strong>任务列表</strong>：展示所有历史任务，含状态、时长、最后 checkpoint</li>
+    <li><strong>异常高亮</strong>：卡死/失败/等待决策的任务醒目展示</li>
+  </ol>
+</div>
+
+<h2>2. 页面布局设计</h2>
+
+<h3>2.1 整体结构</h3>
+<div class="card">
+  <pre>┌─────────────────────────────────────────┐
+│ Agent 任务                               │
+│ 智能监控你的 Agent 伙伴们                  │
+├─────────────────────────────────────────┤
+│ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐    │
+│ │总任务 │ │成功率 │ │平均时长│ │运行中 │    │
+│ │  12   │ │ 83%  │ │ 1h32m│ │  1   │    │
+│ └──────┘ └──────┘ └──────┘ └──────┘    │
+├─────────────────────────────────────────┤
+│ 项目分布                                 │
+│ ┌─────────────────────────────────┐     │
+│ │ 🐱 专注喵  ████████ 5 个任务     │     │
+│ │ 📱 社媒矩阵 █████  3 个任务      │     │
+│ │ 🎬 长视频   ███   2 个任务       │     │
+│ │ 📦 其他    ██    2 个任务        │     │
+│ └─────────────────────────────────┘     │
+├─────────────────────────────────────────┤
+│ 任务列表                                 │
+│ ┌─ LLM智能心流判断改造 ─── ✅ 成功 ──┐   │
+│ │ 1h17m │ 专注喵 │ 06-10 13:01     │   │
+│ └──────────────────────────────────┘   │
+│ ┌─ AgentTask监控与通知 ─── ✅ 成功 ──┐   │
+│ │ 15m │ 专注喵 │ 06-10 14:30       │   │
+│ └──────────────────────────────────┘   │
+│ ┌─ AgentTask监控Tab升级 ── 🔄 运行中 ┐   │
+│ │ 进行中 │ 专注喵 │ 06-10 17:03     │   │
+│ └──────────────────────────────────┘   │
+└─────────────────────────────────────────┘</pre>
+</div>
+
+<h3>2.2 交互设计</h3>
+<div class="card">
+  <ul>
+    <li><strong>自动刷新</strong>：每 30 秒轮询 <code>agent-task:analysis</code> IPC</li>
+    <li><strong>手动刷新</strong>：提供刷新按钮，重新触发 LLM 分析</li>
+    <li><strong>任务展开</strong>：点击任务卡片展开详情，显示最后 checkpoint 和 next_action</li>
+    <li><strong>异常高亮</strong>：卡死任务红色边框 + 脉冲动画、等待决策黄色边框</li>
+    <li><strong>项目过滤</strong>：点击项目分布条可筛选该项目的任务</li>
+  </ul>
+</div>
+
+<h2>3. 数据模型</h2>
+
+<h3>3.1 新增类型</h3>
+<div class="card">
+<pre>/** 项目维度的任务分组 */
+interface ProjectTaskGroup {
+  projectName: string;     // LLM 归类的项目名，如"专注喵"
+  projectEmoji: string;    // 项目 emoji 标识
+  taskCount: number;
+  successCount: number;
+  failedCount: number;
+  avgDurationMinutes: number;
+  taskIds: string[];       // 该组下的 taskId 列表
+}
+
+/** AgentTask 分析结果（含 LLM 归类） */
+interface AgentTaskAnalysis {
+  summary: AgentTaskSummary;           // 复用现有汇总
+  projectGroups: ProjectTaskGroup[];   // LLM 归类后的项目分组
+  overallStats: {
+    totalTasks: number;
+    successRate: number;               // 0-100
+    avgDurationMinutes: number;
+    longestTaskMinutes: number;
+    totalWorkMinutes: number;
+  };
+  /** 每个任务附带的扩展信息 */
+  taskDetails: Array&lt;{
+    taskId: string;
+    projectName: string;               // 归属项目
+    durationMinutes: number;           // 计算出的耗时
+    lastCheckpoint: AgentTaskCheckpoint | null;
+  }&gt;;
+}</pre>
+</div>
+
+<h3>3.2 LLM 归类 Prompt 设计</h3>
+<div class="card">
+  <p>输入：所有任务的 <code>summary</code> 列表</p>
+  <p>输出：每个任务对应的项目名 + emoji</p>
+  <pre>System: 你是一个项目分类助手。根据 Agent 任务名称，将它们归类到对应的项目中。
+规则：
+1. 相似主题的任务归为同一项目
+2. 每个项目起一个简短中文名（2-6字）
+3. 每个项目配一个 emoji
+4. 返回 JSON 数组
+
+User: 任务列表：
+1. LLM智能心流判断改造
+2. AgentTask监控与通知
+3. AgentTask监控Tab升级
+4. 社媒矩阵账号Agent搭建
+5. 抖音视频自动发布
+
+Response:
+[
+  { "taskSummary": "LLM智能心流判断改造", "projectName": "专注喵", "projectEmoji": "🐱" },
+  { "taskSummary": "AgentTask监控与通知", "projectName": "专注喵", "projectEmoji": "🐱" },
+  { "taskSummary": "AgentTask监控Tab升级", "projectName": "专注喵", "projectEmoji": "🐱" },
+  { "taskSummary": "社媒矩阵账号Agent搭建", "projectName": "社媒矩阵", "projectEmoji": "📱" },
+  { "taskSummary": "抖音视频自动发布", "projectName": "社媒矩阵", "projectEmoji": "📱" }
+]</pre>
+  <p>降级策略：LLM 调用失败时，所有任务归入"未分类"项目组。</p>
+</div>
+
+<h2>4. 改动文件清单</h2>
+<table>
+  <tr><th>文件</th><th>类型</th><th>改动内容</th></tr>
+  <tr><td><code>src/shared/types.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 ProjectTaskGroup / AgentTaskAnalysis 类型</td></tr>
+  <tr><td><code>src/main/agent-task-monitor.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 getTaskAnalysis() 统计方法</td></tr>
+  <tr><td><code>src/main/ai-service.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 classifyAgentTasks() LLM 归类</td></tr>
+  <tr><td><code>src/main/ipc-handlers.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 agent-task:analysis IPC</td></tr>
+  <tr><td><code>src/main/preload.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>暴露 getAgentTaskAnalysis API</td></tr>
+  <tr><td><code>src/renderer/types.d.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 API 类型声明</td></tr>
+  <tr><td><code>src/renderer/App.tsx</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 agent-tasks Tab 路由</td></tr>
+  <tr><td><code>src/renderer/pages/AgentTaskPage.tsx</code></td><td><span class="tag tag-new">NEW</span></td><td>AgentTask 监控页面组件</td></tr>
+  <tr><td><code>src/renderer/styles/global.css</code></td><td><span class="tag tag-mod">MOD</span></td><td>AgentTask 页面样式</td></tr>
+</table>
+
+<h2>5. 实现步骤</h2>
+<div class="card">
+  <ol>
+    <li><code>types.ts</code> — 新增 ProjectTaskGroup / AgentTaskAnalysis 类型</li>
+    <li><code>agent-task-monitor.ts</code> — 新增 getTaskAnalysis() 统计计算方法</li>
+    <li><code>ai-service.ts</code> — 新增 classifyAgentTasks() LLM 归类</li>
+    <li><code>ipc-handlers.ts</code> + <code>preload.ts</code> + <code>types.d.ts</code> — 新增 IPC</li>
+    <li><code>AgentTaskPage.tsx</code> — 前端页面实现</li>
+    <li><code>App.tsx</code> — 新增 Tab 路由</li>
+    <li><code>global.css</code> — 页面样式</li>
+    <li>编译验证 + E2E 测试</li>
+  </ol>
+</div>
+
+<h2>6. 注意事项</h2>
+<div class="card">
+  <ul>
+    <li><strong>LLM 调用缓存</strong>：任务列表不变时复用上次归类结果，避免频繁调用</li>
+    <li><strong>降级策略</strong>：无 API Key 或 LLM 调用失败时，所有任务归入"未分类"组</li>
+    <li><strong>时长计算</strong>：有结束时间的取差值，运行中的取当前时间差</li>
+    <li><strong>空状态</strong>：INDEX.md 不存在时展示引导页面</li>
+    <li><strong>性能</strong>：页面自动刷新走 IPC 轮询，LLM 分析仅在任务列表变化时触发</li>
+  </ul>
+</div>
+
+</div>
+</body>
+</html>

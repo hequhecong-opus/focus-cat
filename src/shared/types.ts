@@ -245,6 +245,46 @@ export interface AgentTaskSummary {
   anomalies: AgentTaskAnomaly[];
 }
 
+/** 项目维度的任务分组（LLM 智能归类） */
+export interface ProjectTaskGroup {
+  projectName: string;
+  projectEmoji: string;
+  taskCount: number;
+  successCount: number;
+  failedCount: number;
+  avgDurationMinutes: number;
+  taskIds: string[];
+}
+
+/** 单个任务的扩展详情 */
+export interface AgentTaskDetail {
+  taskId: string;
+  projectName: string;
+  durationMinutes: number;
+  lastCheckpoint: AgentTaskCheckpoint | null;
+}
+
+/** AgentTask 分析结果（含 LLM 归类 + 统计） */
+export interface AgentTaskAnalysis {
+  summary: AgentTaskSummary;
+  projectGroups: ProjectTaskGroup[];
+  overallStats: {
+    totalTasks: number;
+    successRate: number;
+    avgDurationMinutes: number;
+    longestTaskMinutes: number;
+    totalWorkMinutes: number;
+  };
+  taskDetails: AgentTaskDetail[];
+}
+
+/** LLM 任务归类结果（单条） */
+export interface TaskClassification {
+  taskSummary: string;
+  projectName: string;
+  projectEmoji: string;
+}
+
 /** 日报 - 工作流水线条目 */
 export interface WorkTimelineEntry {
   timeRange: string;

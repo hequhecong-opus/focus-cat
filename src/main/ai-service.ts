@@ -595,3 +595,92 @@ function buildFallbackDescription(context: FlowEvalContext): string {
   }
   return '深度工作';
 }
+
+// ===== AgentTask LLM 智能归类 =====
+
+import { TaskClassification } from '../shared/types';
+
+const TASK_CLASSIFY_SYSTEM_PROMPT = `你是一个项目分类助手。根据 Agent 任务的名称/概要，将它们归类到对应的项目中。
+
+规则：
+1. 功能相关或主题相似的任务归为同一项目
+2. 每个项目起一个简短中文名（2-6字），能一眼看懂是什么项目
+3. 每个项目配一个最贴切的 emoji
+4. 严格返回 JSON 数组，不要包含其他内容
+
+返回格式：
+[
+  { "taskSummary": "原始任务概要", "projectName": "项目名", "projectEmoji": "🐱" }
+]`;
+
+/**
+ * 调用 LLM 对 AgentTask 进行项目维度归类
+ * 降级策略：LLM 不可用时所有任务归入"未分类"
+ */
+export async function classifyAgentTasks(
+  taskSummaries: string[]
+): Promise<TaskClassification[]> {
+  if (taskSummaries.length === 0) return [];
+
+  const apiKey = await getApiKey();
+  if (!apiKey) {
+    return buildFallbackClassification(taskSummaries);
+  }
+
+  try {
+    const client = createClient(apiKey);
+    const userPrompt = `任务列表：\n${taskSummaries.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
+
+    const response = await client.chat.completions.create({
+      model: 'qwen3-0.6b',
+      messages: [
+        { role: 'system', content: TASK_CLASSIFY_SYSTEM_PROMPT },
+        { role: 'user', content: userPrompt },
+      ],
+      max_tokens: 800,
+      temperature: 0.3,
+    });
+
+    const content = response.choices[0]?.message?.content;
+    if (!content) return buildFallbackClassification(taskSummaries);
+
+    return parseClassificationResponse(content, taskSummaries);
+  } catch (error) {
+    console.warn('[AIService] classifyAgentTasks failed:', error);
+    return buildFallbackClassification(taskSummaries);
+  }
+}
+
+function parseClassificationResponse(
+  content: string,
+  taskSummaries: string[]
+): TaskClassification[] {
+  try {
+    const cleaned = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) return buildFallbackClassification(taskSummaries);
+
+    const parsed: TaskClassification[] = JSON.parse(jsonMatch[0]);
+    if (!Array.isArray(parsed)) return buildFallbackClassification(taskSummaries);
+
+    // 确保每个输入任务都有对应的分类结果
+    return taskSummaries.map(summary => {
+      const found = parsed.find(
+        p => p.taskSummary === summary || summary.includes(p.taskSummary)
+      );
+      return found
+        ? { taskSummary: summary, projectName: found.projectName, projectEmoji: found.projectEmoji }
+        : { taskSummary: summary, projectName: '未分类', projectEmoji: '📦' };
+    });
+  } catch {
+    return buildFallbackClassification(taskSummaries);
+  }
+}
+
+function buildFallbackClassification(taskSummaries: string[]): TaskClassification[] {
+  return taskSummaries.map(summary => ({
+    taskSummary: summary,
+    projectName: '未分类',
+    projectEmoji: '📦',
+  }));
+}

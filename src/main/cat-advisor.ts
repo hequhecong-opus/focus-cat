@@ -144,9 +144,63 @@ export class CatAdvisor extends EventEmitter {
   private setupFlowStateListener(): void {
     this.flowMachine.on('stateChange', (change: FlowStateChange) => {
       if (!this.enabled) return;
-      this.pushEvent('flow_state', `${change.previousState} → ${change.currentState}（${change.triggerReason}）`);
+
+      const desc = change.flowDescription ? ` [${change.flowDescription}]` : '';
+      this.pushEvent('flow_state', `${change.previousState} → ${change.currentState}（${change.triggerReason}）${desc}`);
+
+      // 心流进入/退出时直接发出语义化 toast，不走心跳延迟
+      const flowAlert = this.buildFlowTransitionAlert(change);
+      if (flowAlert) {
+        this.alertHistory.push({ timestamp: flowAlert.timestamp, message: flowAlert.message, level: flowAlert.level });
+        if (this.alertHistory.length > ALERT_HISTORY_SIZE) {
+          this.alertHistory.shift();
+        }
+        this.emit('alert', flowAlert);
+        return; // 已直接发出提示，不再触发心跳
+      }
+
       this.requestHeartbeat();
     });
+  }
+
+  /** 构建心流状态转换的即时提示 */
+  private buildFlowTransitionAlert(change: FlowStateChange): CatAlert | null {
+    const { previousState, currentState, flowDescription } = change;
+
+    // 进入心流
+    if (currentState === 'in_flow' && previousState !== 'recovering') {
+      const desc = flowDescription || '深度工作';
+      return {
+        level: 1,
+        message: `进入心流：${desc} 🎯`,
+        emoji: '😸',
+        timestamp: Date.now(),
+      };
+    }
+
+    // 从恢复重新进入心流
+    if (currentState === 'in_flow' && previousState === 'recovering') {
+      const desc = flowDescription || '深度工作';
+      return {
+        level: 1,
+        message: `心流恢复：继续${desc} 💪`,
+        emoji: '😸',
+        timestamp: Date.now(),
+      };
+    }
+
+    // 心流被打断
+    if (currentState === 'distracted' && previousState === 'in_flow') {
+      const reason = change.triggerReason || '注意力分散';
+      return {
+        level: 2,
+        message: `${reason}`,
+        emoji: '🙀',
+        timestamp: Date.now(),
+      };
+    }
+
+    return null;
   }
 
   // ===== 心跳决策核心 =====

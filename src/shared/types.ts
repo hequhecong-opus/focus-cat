@@ -168,6 +168,37 @@ export interface FlowStateChange {
   currentState: FlowState;
   timestamp: number;
   triggerReason: string;
+  /** LLM 生成的心流描述，如"focus-cat 项目的 LLM 心流判断功能开发" */
+  flowDescription?: string;
+}
+
+/** LLM 心流评估的输入上下文 */
+export interface FlowEvalContext {
+  currentState: FlowState;
+  stateDurationMinutes: number;
+  /** 最近的应用切换序列 */
+  recentSwitches: Array<{ timestamp: number; fromApp: string; toApp: string }>;
+  /** 最新截屏分析结果 */
+  latestInsight: ScreenshotInsight | null;
+  /** 最近 N 次截屏分析摘要 */
+  recentInsightSummaries: Array<{ time: string; activity: string; detail: string; project: string | null }>;
+  /** 触发评估的原因（entering_flow / exiting_flow） */
+  evaluationTrigger: 'entering_flow' | 'exiting_flow';
+}
+
+/** LLM 心流评估结果 */
+export interface FlowEvalResult {
+  isInFlow: boolean;
+  confidence: 'high' | 'medium' | 'low';
+  /** 心流描述，如"focus-cat 前端开发" */
+  flowDescription: string;
+  /** LLM 判断理由 */
+  reasoning: string;
+}
+
+/** 心流评估器接口 */
+export interface FlowEvaluator {
+  evaluate(context: FlowEvalContext): Promise<FlowEvalResult>;
 }
 
 /** 日报 - 工作流水线条目 */

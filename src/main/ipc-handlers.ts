@@ -60,6 +60,7 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
       state: flowMachine.getState(),
       durationMinutes: Math.round(flowMachine.getStateDurationMinutes()),
       flowDurationMinutes: Math.round(flowMachine.getFlowDurationMinutes()),
+      flowDescription: flowMachine.getFlowDescription() || undefined,
     };
   });
 

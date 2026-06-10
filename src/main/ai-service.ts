@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import * as keytar from 'keytar';
-import { DailyReport, WorkModeStats } from '../shared/types';
+import { DailyReport, WorkModeStats, FlowEvalContext, FlowEvalResult } from '../shared/types';
 
 const KEYCHAIN_SERVICE = 'focus-cat';
 const KEYCHAIN_ACCOUNT = 'qwen-api-key';
@@ -432,4 +432,134 @@ function getTopApps(events: Array<{ app_name: string; timestamp: number }>): Arr
 function formatTime(timestamp: number): string {
   const date = new Date(timestamp);
   return `${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`;
+}
+
+/**
+ * LLM 智能心流评估
+ * 在心流进入/退出的关键节点调用，基于截屏分析 + 切换事件上下文判断心流状态
+ */
+export async function evaluateFlowState(context: FlowEvalContext): Promise<FlowEvalResult> {
+  const apiKey = await getApiKey();
+  if (!apiKey) {
+    return buildFallbackEvalResult(context);
+  }
+
+  try {
+    const client = createClient(apiKey);
+    const prompt = buildFlowEvalPrompt(context);
+
+    const response = await client.chat.completions.create({
+      model: 'qwen3.6-flash',
+      messages: [
+        { role: 'system', content: FLOW_EVAL_SYSTEM_PROMPT },
+        { role: 'user', content: prompt },
+      ],
+      max_tokens: 400,
+      temperature: 0.3,
+      extra_body: { enable_thinking: false },
+    } as any);
+
+    const content = response.choices[0]?.message?.content || '';
+    return parseFlowEvalResponse(content, context);
+  } catch (error) {
+    console.error('[AIService] Flow evaluation failed:', error);
+    return buildFallbackEvalResult(context);
+  }
+}
+
+const FLOW_EVAL_SYSTEM_PROMPT = `你是一个心流状态分析专家。根据用户的应用切换事件和截屏分析结果，判断用户是否处于心流状态。
+
+心流（Flow）的心理学定义：完全沉浸在一项活动中，注意力高度集中，时间感消失。
+
+关键判断原则：
+1. **同一任务内的跨应用切换不破坏心流**：IDE→浏览器查文档→回IDE，这是围绕同一任务的正常工作流
+2. **判断"做同一件事"而非"用同一个APP"**：关注用户的工作意图是否连贯
+3. **AI协作是深度工作**：在 IDE 中与 AI Agent 协作（Aone Copilot、Qoder）属于深度工作
+4. **短暂IM查看可容忍**：快速查看工作消息并回来不算打断
+5. **多任务切换才算真正退出心流**：频繁在不相关任务间切换（如一边写代码一边回消息一边看文档）
+
+严格按以下 JSON 格式输出，不要输出其他内容：
+{
+  "isInFlow": true/false,
+  "confidence": "high/medium/low",
+  "flowDescription": "简短描述当前心流任务（15字以内，如'focus-cat 前端开发'）",
+  "reasoning": "判断理由（50字以内）"
+}`;
+
+function buildFlowEvalPrompt(context: FlowEvalContext): string {
+  const trigger = context.evaluationTrigger === 'entering_flow' ? '即将进入心流' : '可能退出心流';
+
+  let prompt = `## 评估场景\n${trigger}\n\n`;
+  prompt += `## 当前状态\n${context.currentState}，已持续 ${context.stateDurationMinutes} 分钟\n\n`;
+
+  if (context.recentSwitches.length > 0) {
+    prompt += `## 最近应用切换（从旧到新）\n`;
+    for (const sw of context.recentSwitches.slice(-10)) {
+      const time = formatTime(sw.timestamp);
+      prompt += `- ${time} | ${sw.fromApp} → ${sw.toApp}\n`;
+    }
+    prompt += '\n';
+  }
+
+  if (context.recentInsightSummaries.length > 0) {
+    prompt += `## 最近截屏分析（从旧到新）\n`;
+    for (const insight of context.recentInsightSummaries.slice(-5)) {
+      const project = insight.project ? ` [${insight.project}]` : '';
+      prompt += `- ${insight.time} | ${insight.activity}${project} | ${insight.detail}\n`;
+    }
+    prompt += '\n';
+  }
+
+  if (context.latestInsight) {
+    prompt += `## 最新截屏\n`;
+    prompt += `- 活动: ${context.latestInsight.primaryActivity}\n`;
+    prompt += `- 详情: ${context.latestInsight.activityDetail}\n`;
+    prompt += `- 项目: ${context.latestInsight.projectName || '未知'}\n\n`;
+  }
+
+  prompt += `请判断用户${context.evaluationTrigger === 'entering_flow' ? '是否进入了心流' : '是否真的退出了心流'}，并给出心流任务描述。`;
+  return prompt;
+}
+
+function parseFlowEvalResponse(content: string, context: FlowEvalContext): FlowEvalResult {
+  try {
+    const cleaned = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    const jsonMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/) || cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      console.warn('[AIService] No JSON in flow eval response:', content.slice(0, 200));
+      return buildFallbackEvalResult(context);
+    }
+    const jsonStr = jsonMatch[1] || jsonMatch[0];
+    const parsed = JSON.parse(jsonStr.trim());
+
+    return {
+      isInFlow: parsed.isInFlow === true,
+      confidence: parsed.confidence || 'medium',
+      flowDescription: parsed.flowDescription || buildFallbackDescription(context),
+      reasoning: parsed.reasoning || '',
+    };
+  } catch (error) {
+    console.warn('[AIService] Failed to parse flow eval:', error);
+    return buildFallbackEvalResult(context);
+  }
+}
+
+function buildFallbackEvalResult(context: FlowEvalContext): FlowEvalResult {
+  const isEntering = context.evaluationTrigger === 'entering_flow';
+  return {
+    isInFlow: isEntering,
+    confidence: 'low',
+    flowDescription: buildFallbackDescription(context),
+    reasoning: isEntering ? '规则判定进入心流（LLM不可用）' : '规则判定退出心流（LLM不可用）',
+  };
+}
+
+function buildFallbackDescription(context: FlowEvalContext): string {
+  if (context.latestInsight) {
+    const project = context.latestInsight.projectName;
+    const activity = context.latestInsight.activityDetail;
+    if (project) return `${project} 开发`;
+    if (activity && activity.length <= 20) return activity;
+  }
+  return '深度工作';
 }

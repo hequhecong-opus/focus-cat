@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM 智能心流判断 - 设计文档</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f0f10; color: #e0e0e0; line-height: 1.7; padding: 40px 20px; }
+  .container { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 28px; color: #f5f5f5; margin-bottom: 8px; }
+  h2 { font-size: 22px; color: #c084fc; margin: 40px 0 16px; border-bottom: 1px solid #333; padding-bottom: 8px; }
+  h3 { font-size: 18px; color: #a78bfa; margin: 24px 0 12px; }
+  .subtitle { color: #888; font-size: 14px; margin-bottom: 32px; }
+  p { margin: 10px 0; color: #ccc; }
+  ul, ol { margin: 10px 0 10px 20px; color: #ccc; }
+  li { margin: 4px 0; }
+  code { background: #1e1e2e; padding: 2px 6px; border-radius: 4px; color: #89b4fa; font-size: 14px; }
+  pre { background: #1e1e2e; padding: 16px; border-radius: 8px; overflow-x: auto; margin: 12px 0; font-size: 13px; line-height: 1.5; color: #cdd6f4; }
+  .highlight { color: #f9e2af; font-weight: bold; }
+  .card { background: #1a1a2e; border: 1px solid #333; border-radius: 12px; padding: 20px; margin: 16px 0; }
+  .card-title { color: #89b4fa; font-weight: bold; font-size: 16px; margin-bottom: 8px; }
+  .flow-diagram { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+  .flow-box { background: #2a2a4a; border: 1px solid #555; border-radius: 8px; padding: 8px 14px; font-size: 13px; color: #cdd6f4; }
+  .flow-arrow { color: #888; font-size: 18px; }
+  .compare-table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+  .compare-table th, .compare-table td { border: 1px solid #333; padding: 10px 14px; text-align: left; font-size: 14px; }
+  .compare-table th { background: #1e1e2e; color: #89b4fa; }
+  .compare-table td { color: #ccc; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; margin-right: 4px; }
+  .tag-new { background: #166534; color: #4ade80; }
+  .tag-modify { background: #854d0e; color: #fbbf24; }
+  .tag-keep { background: #1e3a5f; color: #60a5fa; }
+  .emoji { font-size: 24px; margin-right: 8px; }
+  .section-summary { background: #1a2332; border-left: 3px solid #3b82f6; padding: 12px 16px; margin: 16px 0; border-radius: 0 8px 8px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>🧠 LLM 智能心流判断</h1>
+<p class="subtitle">Focus Cat / 设计文档 / 2026-06-10 / owner: 何从</p>
+
+<h2>一、现状与问题</h2>
+
+<div class="card">
+  <div class="card-title">当前心流检测机制（规则状态机）</div>
+  <div class="flow-diagram">
+    <div class="flow-box">idle</div>
+    <div class="flow-arrow">→ 使用深度工作APP →</div>
+    <div class="flow-box">warming_up</div>
+    <div class="flow-arrow">→ 5分钟后 →</div>
+    <div class="flow-box">in_flow</div>
+    <div class="flow-arrow">→ 切换太快 →</div>
+    <div class="flow-box">distracted</div>
+    <div class="flow-arrow">→ 回到IDE →</div>
+    <div class="flow-box">recovering</div>
+  </div>
+  <p><strong>核心判断逻辑</strong>：基于 bundleId 白名单 + 窗口切换次数阈值</p>
+</div>
+
+<h3>存在的问题</h3>
+<ol>
+  <li><span class="highlight">不理解"在做什么"</span>：只知道用了哪个 APP，不知道用户在 APP 里做什么事</li>
+  <li><span class="highlight">跨应用同一任务被误判</span>：IDE→浏览器查文档→回IDE，这其实是同一任务的心流，但规则可能判定为切换过快</li>
+  <li><span class="highlight">Toast 信息没有语义</span>：只能说"窗口切换过于频繁"，而不能说"你正在 focus-cat 项目开发的心流中"或"你在多个任务间切换，退出了心流"</li>
+  <li><span class="highlight">IM 一刀切</span>：切到钉钉查工作消息 vs 闲聊，对心流影响完全不同</li>
+</ol>
+
+<h2>二、改造方案：LLM 智能心流评估</h2>
+
+<div class="section-summary">
+  <strong>核心思路</strong>：保留规则状态机作为"骨架"（处理时间窗口、状态转换逻辑），
+  在关键决策点引入 LLM 评估，基于截屏分析 + 切换事件上下文，判断用户是否真正处于心流，并生成语义化的心流描述。
+</div>
+
+<h3>架构：规则状态机 + LLM 评估层</h3>
+
+<table class="compare-table">
+  <tr>
+    <th>维度</th>
+    <th>改造前（纯规则）</th>
+    <th>改造后（规则 + LLM）</th>
+  </tr>
+  <tr>
+    <td>进入心流判定</td>
+    <td>连续使用深度工作APP 5分钟</td>
+    <td>连续深度工作 + LLM确认"在持续做同一件事" + 生成心流描述</td>
+  </tr>
+  <tr>
+    <td>退出心流判定</td>
+    <td>5分钟内切换 ≥8 次 / IM停留超30秒</td>
+    <td>规则初筛 + LLM判断"是否在多任务切换" + 生成退出原因</td>
+  </tr>
+  <tr>
+    <td>心流保持判定</td>
+    <td>无（只要不触发退出就保持）</td>
+    <td>截屏分析时顺带确认是否仍在同一任务，更新心流描述</td>
+  </tr>
+  <tr>
+    <td>Toast 提示</td>
+    <td>"切换到 IM 应用"</td>
+    <td>"你已进入 focus-cat 前端开发的心流 🎯" / "检测到多任务切换，心流已中断"</td>
+  </tr>
+</table>
+
+<h3>LLM 评估时机（最小化调用量）</h3>
+
+<div class="card">
+  <div class="card-title">三个关键评估点</div>
+  <ol>
+    <li><strong>warming_up → in_flow（进入心流）</strong>：规则判定时间够了，调 LLM 确认并生成心流描述
+      <br><code>→ "正在开发 focus-cat 项目的 LLM 心流判断功能"</code></li>
+    <li><strong>in_flow → distracted（退出心流）</strong>：规则初筛触发后，调 LLM 二次确认并生成退出原因
+      <br><code>→ "检测到在钉钉群聊讨论和代码编写之间频繁切换"</code></li>
+    <li><strong>截屏分析触发时</strong>：如果当前在 in_flow，顺带评估是否任务已漂移（复用截屏 VLM 调用，不额外开销）
+      <br><code>→ 检查 activityDetail 是否和心流描述一致</code></li>
+  </ol>
+</div>
+
+<h3>LLM 输入：上下文构建</h3>
+<pre>
+{
+  // 来自截屏分析的最新洞察
+  "latestInsight": {
+    "primaryActivity": "coding",
+    "activityDetail": "与 AI 协作开发 flow-state-machine.ts 中的心流判断逻辑",
+    "projectName": "focus-cat"
+  },
+  // 最近 5 分钟的应用切换序列
+  "recentSwitches": [
+    { "time": "14:20", "from": "IntelliJ IDEA", "to": "Chrome" },
+    { "time": "14:21", "from": "Chrome", "to": "IntelliJ IDEA" },
+    { "time": "14:25", "from": "IntelliJ IDEA", "to": "Terminal" },
+    { "time": "14:26", "from": "Terminal", "to": "IntelliJ IDEA" }
+  ],
+  // 最近 3 次截屏分析摘要
+  "recentInsightSummary": [
+    "14:15 | coding | 编辑 flow-state-machine.ts",
+    "14:20 | reading_docs | 查阅 Electron IPC 文档",
+    "14:25 | coding | 编辑 flow-state-machine.ts"
+  ],
+  // 当前状态机状态
+  "currentFlowState": "warming_up",
+  "stateDurationMinutes": 6
+}
+</pre>
+
+<h3>LLM 输出格式</h3>
+<pre>
+{
+  "isInFlow": true,
+  "confidence": "high",
+  "flowDescription": "focus-cat 项目的 LLM 心流判断功能开发",
+  "reasoning": "用户在 IDE 和 Chrome 之间的切换都是围绕同一个功能开发（查文档→写代码→调试），属于深度工作的正常模式"
+}
+</pre>
+
+<h2>三、改动范围</h2>
+
+<table class="compare-table">
+  <tr>
+    <th>文件</th>
+    <th>改动</th>
+    <th>说明</th>
+  </tr>
+  <tr>
+    <td><code>flow-state-machine.ts</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>关键状态转换点引入 LLM 评估回调；新增 flowDescription 字段；让 transitionTo 支持异步决策</td>
+  </tr>
+  <tr>
+    <td><code>ai-service.ts</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>新增 evaluateFlowState() 函数，负责 LLM 心流评估调用</td>
+  </tr>
+  <tr>
+    <td><code>collector.ts</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>向 FlowStateMachine 注入截屏上下文和切换事件历史</td>
+  </tr>
+  <tr>
+    <td><code>cat-advisor.ts</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>心流进入/退出事件的 toast 使用 LLM 生成的语义描述</td>
+  </tr>
+  <tr>
+    <td><code>shared/types.ts</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>FlowStateChange 增加 flowDescription 字段</td>
+  </tr>
+  <tr>
+    <td><code>index.ts</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>Notification toast 展示心流描述</td>
+  </tr>
+  <tr>
+    <td><code>ipc-handlers.ts</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>flow:state 返回值增加 flowDescription</td>
+  </tr>
+  <tr>
+    <td><code>FocusPanelPage.tsx</code></td>
+    <td><span class="tag tag-modify">改造</span></td>
+    <td>展示心流描述文字</td>
+  </tr>
+</table>
+
+<h2>四、实现细节</h2>
+
+<h3>4.1 FlowStateMachine 改造</h3>
+<div class="card">
+  <div class="card-title">核心变化：状态转换前请求 LLM 评估</div>
+  <pre>
+// 新增字段
+private flowDescription: string = '';       // "正在开发 xxx"
+private flowEvaluator: FlowEvaluator | null = null;  // LLM 评估器
+
+// 新增方法
+setFlowEvaluator(evaluator: FlowEvaluator): void;
+getFlowDescription(): string;
+
+// 改造 transitionTo：进入心流时异步调 LLM 确认
+// warming_up → in_flow: 先调 LLM 确认 → 成功则带描述进入
+// in_flow → distracted: 先调 LLM 二次确认 → 非心流才退出
+  </pre>
+</div>
+
+<h3>4.2 FlowEvaluator 接口</h3>
+<pre>
+interface FlowEvaluator {
+  evaluate(context: FlowEvalContext): Promise&lt;FlowEvalResult&gt;;
+}
+
+interface FlowEvalContext {
+  currentState: FlowState;
+  stateDurationMinutes: number;
+  recentSwitches: Array&lt;{ timestamp: number; fromApp: string; toApp: string }&gt;;
+  latestInsight: ScreenshotInsight | null;
+  recentInsights: Array&lt;{ time: string; activity: string; detail: string }&gt;;
+}
+
+interface FlowEvalResult {
+  isInFlow: boolean;
+  confidence: 'high' | 'medium' | 'low';
+  flowDescription: string;   // "focus-cat 前端开发"
+  reasoning: string;          // 判断理由
+}
+</pre>
+
+<h3>4.3 Toast 体验升级</h3>
+<div class="card">
+  <div class="card-title">心流进入</div>
+  <p><span class="emoji">😸</span> <strong>进入心流</strong>：正在进行 focus-cat 项目的 LLM 心流判断功能开发 🎯</p>
+</div>
+<div class="card">
+  <div class="card-title">心流退出</div>
+  <p><span class="emoji">🙀</span> <strong>心流中断</strong>：检测到在钉钉消息和代码编写之间频繁切换，心流被打断了喵~</p>
+</div>
+<div class="card">
+  <div class="card-title">心流漂移（新场景）</div>
+  <p><span class="emoji">😼</span> <strong>任务切换</strong>：从 focus-cat 开发切换到了会议讨论，心流任务已更新</p>
+</div>
+
+<h3>4.4 降级策略</h3>
+<ul>
+  <li>无 API Key → 使用现有规则状态机，toast 仍用原始描述</li>
+  <li>LLM 调用超时/失败 → 不阻塞状态转换，使用规则结果 + 默认描述</li>
+  <li>LLM 调用频率控制 → 评估间隔 ≥15 秒，避免密集调用</li>
+</ul>
+
+<h2>五、LLM 成本评估</h2>
+<div class="card">
+  <div class="card-title">调用量预估</div>
+  <ul>
+    <li>每次心流进入：1 次调用（约 500 token）</li>
+    <li>每次心流退出：1 次调用（约 500 token）</li>
+    <li>每天平均进出心流 3-5 次 → <strong>6-10 次调用/天</strong></li>
+    <li>使用 qwen3.6-flash 模型，成本极低</li>
+    <li>复用截屏分析的上下文，无需额外图像 token</li>
+  </ul>
+</div>
+
+<h2>六、测试验证方案</h2>
+<ol>
+  <li><strong>编译通过</strong>：<code>npm run build</code> 无错误</li>
+  <li><strong>启动验证</strong>：应用正常启动，tray 正常显示</li>
+  <li><strong>心流进入测试</strong>：在 IDE 连续工作，观察 toast 是否出现语义化心流描述</li>
+  <li><strong>心流退出测试</strong>：切换到 IM/娱乐，观察 toast 是否出现语义化退出描述</li>
+  <li><strong>降级测试</strong>：删除 API Key 后，确认规则状态机仍正常工作</li>
+  <li><strong>日志检查</strong>：查看控制台 [FlowState] 日志，确认 LLM 评估正确触发</li>
+</ol>
+
+</div>
+</body>
+</html>

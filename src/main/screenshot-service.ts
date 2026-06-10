@@ -41,6 +41,20 @@ export class ScreenshotService extends EventEmitter {
     return this.latestInsight;
   }
 
+  /** 获取最近截屏分析摘要，供心流状态机 LLM 评估使用 */
+  getRecentInsightSummaries(): Array<{ time: string; activity: string; detail: string; project: string | null }> {
+    return this.recentInsights.map(insight => {
+      const date = new Date(insight.timestamp);
+      const timeStr = `${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`;
+      return {
+        time: timeStr,
+        activity: insight.primaryActivity,
+        detail: insight.activityDetail,
+        project: insight.projectName,
+      };
+    });
+  }
+
   start(): void {
     if (!fs.existsSync(SCREENSHOT_DIR)) {
       fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });

@@ -2,6 +2,7 @@ import { HelperBridge } from './helper-bridge';
 import { FlowStateMachine } from './flow-state-machine';
 import { CatAdvisor } from './cat-advisor';
 import { ScreenshotService } from './screenshot-service';
+import { evaluateFlowState } from './ai-service';
 // import { GitTracker } from './git-tracker';
 import {
   insertWindowEvent, insertKeyboardEvent, insertAppSwitchEvent,
@@ -12,6 +13,7 @@ import {
   WindowFocusEvent, KeyboardRhythmEvent, AppSwitchEvent,
   MouseActivityEvent, BrowserUrlEvent, SystemStateEvent,
   ScreenLockEvent, ClipboardFlowEvent, CatAlert, ScreenshotInsight,
+  FlowEvaluator,
   // GitSnapshot,
 } from '../shared/types';
 
@@ -34,6 +36,10 @@ export class Collector {
     this.advisor = new CatAdvisor(this.flowMachine);
     this.screenshotService = new ScreenshotService();
     // this.gitTracker = new GitTracker();
+
+    // 注入 LLM 心流评估器
+    const flowEvaluator: FlowEvaluator = { evaluate: (ctx) => evaluateFlowState(ctx) };
+    this.flowMachine.setFlowEvaluator(flowEvaluator);
   }
 
   getFlowMachine(): FlowStateMachine { return this.flowMachine; }
@@ -89,6 +95,8 @@ export class Collector {
     this.helperBridge.on('app_switch', (event: AppSwitchEvent) => {
       insertAppSwitchEvent(event.timestamp, event.fromApp, event.toApp, event.fromBundleId, event.toBundleId);
       this.advisor.onAppSwitch(event.fromBundleId, event.toBundleId);
+      // 记录带名称的切换事件，供 LLM 心流评估使用
+      this.flowMachine.recordAppSwitch(event.fromApp, event.toApp);
     });
 
     this.helperBridge.on('mouse_activity', (event: MouseActivityEvent) => {
@@ -134,6 +142,9 @@ export class Collector {
         this.screenshotService.getConsecutiveEntertainmentCount(),
         this.screenshotService.getConsecutiveErrorCount(),
       );
+      // 将截屏上下文注入心流状态机，供 LLM 评估使用
+      const summaries = this.screenshotService.getRecentInsightSummaries();
+      this.flowMachine.updateInsightContext(insight, summaries);
     });
   }
 

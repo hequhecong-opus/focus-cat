@@ -1,5 +1,8 @@
 import { EventEmitter } from 'events';
-import { FlowState, FlowStateChange, DEEP_WORK_BUNDLE_IDS, IM_BUNDLE_IDS } from '../shared/types';
+import {
+  FlowState, FlowStateChange, FlowEvaluator, FlowEvalContext,
+  ScreenshotInsight, DEEP_WORK_BUNDLE_IDS, IM_BUNDLE_IDS,
+} from '../shared/types';
 import { insertFlowSession, endFlowSession } from './database';
 
 /** 心流状态机配置 */
@@ -16,11 +19,21 @@ const CONFIG = {
   recoveryDurationSec: 5 * 60,
   /** IM 切换宽限期（秒）：心流中短暂查看 IM 不算中断 */
   imGracePeriodSec: 30,
+  /** LLM 评估最小间隔（毫秒），避免密集调用 */
+  evalMinIntervalMs: 15 * 1000,
 };
+
+/** 应用切换记录（带应用名称，供 LLM 评估使用） */
+interface AppSwitchRecord {
+  timestamp: number;
+  fromApp: string;
+  toApp: string;
+}
 
 /**
  * 心流状态机
  * 追踪用户的工作状态：idle → warming_up → in_flow → distracted → recovering → idle/warming_up
+ * 支持 LLM 智能评估：在关键转换点调用 FlowEvaluator 生成语义化心流描述
  */
 export class FlowStateMachine extends EventEmitter {
   private currentState: FlowState = 'idle';
@@ -30,9 +43,26 @@ export class FlowStateMachine extends EventEmitter {
   private currentFlowSessionId: number | null = null;
   private flowInterruptions: number = 0;
   private flowStartTime: number = 0;
-  /** IM 宽限期定时器：心流中短暂查看 IM 不算中断 */
+  /** IM 宽限期定时器 */
   private imGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private inImGracePeriod: boolean = false;
+
+  /** LLM 心流评估器 */
+  private flowEvaluator: FlowEvaluator | null = null;
+  /** 当前心流的语义描述 */
+  private flowDescription: string = '';
+  /** 最近的应用切换记录（带名称，供 LLM 上下文） */
+  private recentAppSwitches: AppSwitchRecord[] = [];
+  /** 最新截屏分析结果（由外部注入） */
+  private latestInsight: ScreenshotInsight | null = null;
+  /** 最近截屏分析摘要（由外部注入） */
+  private recentInsightSummaries: Array<{ time: string; activity: string; detail: string; project: string | null }> = [];
+  /** 上一次 LLM 评估时间 */
+  private lastEvalTime: number = 0;
+  /** 是否正在进行 LLM 评估（防重入） */
+  private isEvaluating: boolean = false;
+  /** tick 已触发评估但尚未完成，阻止重复触发 */
+  private pendingFlowEntry: boolean = false;
 
   getState(): FlowState {
     return this.currentState;
@@ -47,10 +77,33 @@ export class FlowStateMachine extends EventEmitter {
     return (Date.now() - this.flowStartTime) / 60000;
   }
 
+  getFlowDescription(): string {
+    return this.flowDescription;
+  }
+
+  /** 注入 LLM 评估器 */
+  setFlowEvaluator(evaluator: FlowEvaluator): void {
+    this.flowEvaluator = evaluator;
+  }
+
+  /** 外部注入最新截屏分析结果，供 LLM 评估使用 */
+  updateInsightContext(insight: ScreenshotInsight, summaries: Array<{ time: string; activity: string; detail: string; project: string | null }>): void {
+    this.latestInsight = insight;
+    this.recentInsightSummaries = summaries;
+  }
+
   /** 应用退出时调用，保存正在进行的心流会话 */
   stop(): void {
     this.clearImGraceTimer();
     this.endCurrentFlowSession();
+  }
+
+  /** 记录应用切换（带名称，供 LLM 使用） */
+  recordAppSwitch(fromApp: string, toApp: string): void {
+    this.recentAppSwitches.push({ timestamp: Date.now(), fromApp, toApp });
+    // 只保留最近 5 分钟
+    const cutoff = Date.now() - 5 * 60 * 1000;
+    this.recentAppSwitches = this.recentAppSwitches.filter(r => r.timestamp > cutoff);
   }
 
   /** 处理窗口焦点变更 */
@@ -76,23 +129,19 @@ export class FlowStateMachine extends EventEmitter {
       case 'warming_up':
         if (isImApp || this.isSwitchingTooFast()) {
           this.transitionTo('idle', isImApp ? '切换到 IM 应用' : '窗口切换过于频繁');
-        } else if (isDeepWorkApp && this.getStateDurationMinutes() * 60 >= CONFIG.warmUpDurationSec) {
-          // 热身够久了，准备进入心流（由定时器触发）
         }
         break;
 
       case 'in_flow':
         if (isImApp) {
-          // 进入宽限期：30 秒内切回不算中断
           this.startImGracePeriod(bundleId);
         } else if (this.inImGracePeriod && isDeepWorkApp) {
-          // 宽限期内切回深度工作，取消中断判定
           this.clearImGraceTimer();
           console.log('[FlowState] IM 宽限期内切回，心流保持');
         } else if (this.isSwitchingTooFast()) {
           this.clearImGraceTimer();
           this.flowInterruptions++;
-          this.transitionTo('distracted', '窗口切换过于频繁');
+          this.requestFlowExitEval('窗口切换过于频繁');
         }
         break;
 
@@ -117,14 +166,14 @@ export class FlowStateMachine extends EventEmitter {
     if (this.currentState === 'warming_up' && hasActiveTyping) {
       const durationSec = (Date.now() - this.stateEnteredAt) / 1000;
       if (durationSec >= CONFIG.warmUpDurationSec) {
-        this.transitionTo('in_flow', '持续深度工作，进入心流');
+        this.requestFlowEntryEval('持续深度工作，进入心流');
       }
     }
 
     if (this.currentState === 'recovering' && hasActiveTyping) {
       const durationSec = (Date.now() - this.stateEnteredAt) / 1000;
       if (durationSec >= CONFIG.recoveryDurationSec) {
-        this.transitionTo('in_flow', '恢复完成，重新进入心流');
+        this.requestFlowEntryEval('恢复完成，重新进入心流');
       }
     }
   }
@@ -135,8 +184,8 @@ export class FlowStateMachine extends EventEmitter {
 
     switch (this.currentState) {
       case 'warming_up':
-        if (durationSec >= CONFIG.flowEntryThresholdSec) {
-          this.transitionTo('in_flow', '持续深度工作达到阈值');
+        if (durationSec >= CONFIG.flowEntryThresholdSec && !this.pendingFlowEntry) {
+          this.requestFlowEntryEval('持续深度工作达到阈值');
         }
         break;
 
@@ -148,12 +197,139 @@ export class FlowStateMachine extends EventEmitter {
         break;
 
       case 'recovering':
-        if (durationSec >= CONFIG.recoveryDurationSec) {
-          this.transitionTo('in_flow', '恢复期结束，重新进入心流');
+        if (durationSec >= CONFIG.recoveryDurationSec && !this.pendingFlowEntry) {
+          this.requestFlowEntryEval('恢复期结束，重新进入心流');
         }
         break;
     }
   }
+
+  // ===== LLM 智能评估 =====
+
+  /** 请求 LLM 评估：即将进入心流 */
+  private requestFlowEntryEval(fallbackReason: string): void {
+    if (this.pendingFlowEntry) return; // 已有评估在进行中
+
+    console.log(`[FlowState] requestFlowEntryEval: canEval=${this.canEval()}, hasEvaluator=${!!this.flowEvaluator}`);
+    if (!this.flowEvaluator || !this.canEval()) {
+      this.transitionTo('in_flow', fallbackReason);
+      return;
+    }
+
+    this.pendingFlowEntry = true;
+    this.asyncEval('entering_flow', fallbackReason).then(result => {
+      console.log(`[FlowState] Entry eval callback: state=${this.currentState}, isInFlow=${result.isInFlow}`);
+      if (this.currentState !== 'warming_up' && this.currentState !== 'recovering') return;
+
+      if (result.isInFlow) {
+        if (result.flowDescription) {
+          this.flowDescription = result.flowDescription;
+        }
+        const reason = this.flowDescription
+          ? `进入心流：${this.flowDescription}`
+          : fallbackReason;
+        this.transitionTo('in_flow', reason);
+      } else if (result.confidence === 'high') {
+        console.log(`[FlowState] LLM 否决心流进入: ${result.reasoning}`);
+      } else {
+        if (result.flowDescription) {
+          this.flowDescription = result.flowDescription;
+        }
+        this.transitionTo('in_flow', fallbackReason);
+      }
+    }).catch(error => {
+      console.error('[FlowState] Entry eval error, fallback:', error);
+      this.transitionTo('in_flow', fallbackReason);
+    }).finally(() => {
+      this.pendingFlowEntry = false;
+    });
+  }
+
+  /** 请求 LLM 评估：即将退出心流 */
+  private requestFlowExitEval(fallbackReason: string): void {
+    console.log(`[FlowState] requestFlowExitEval: canEval=${this.canEval()}, hasEvaluator=${!!this.flowEvaluator}`);
+    if (!this.flowEvaluator || !this.canEval()) {
+      this.transitionTo('distracted', fallbackReason);
+      return;
+    }
+
+    this.asyncEval('exiting_flow', fallbackReason).then(result => {
+      console.log(`[FlowState] Exit eval callback: state=${this.currentState}, isInFlow=${result.isInFlow}`);
+      if (this.currentState !== 'in_flow') return;
+
+      if (!result.isInFlow) {
+        const reason = result.reasoning
+          ? `心流中断：${result.reasoning}`
+          : fallbackReason;
+        this.transitionTo('distracted', reason);
+      } else {
+        console.log(`[FlowState] LLM 保持心流: ${result.reasoning}`);
+        if (result.flowDescription) {
+          this.flowDescription = result.flowDescription;
+        }
+      }
+    }).catch(error => {
+      console.error('[FlowState] Exit eval error, fallback:', error);
+      this.transitionTo('distracted', fallbackReason);
+    });
+  }
+
+  /** 异步执行 LLM 评估，带超时保护 */
+  private async asyncEval(trigger: 'entering_flow' | 'exiting_flow', fallbackReason: string): Promise<{ isInFlow: boolean; confidence: string; flowDescription: string; reasoning: string }> {
+    if (this.isEvaluating) {
+      return { isInFlow: trigger === 'entering_flow', confidence: 'low', flowDescription: this.buildLocalFallbackDescription(), reasoning: '跳过（评估中）' };
+    }
+
+    this.isEvaluating = true;
+    this.lastEvalTime = Date.now();
+
+    try {
+      const context: FlowEvalContext = {
+        currentState: this.currentState,
+        stateDurationMinutes: Math.round(this.getStateDurationMinutes()),
+        recentSwitches: this.recentAppSwitches.slice(-10),
+        latestInsight: this.latestInsight,
+        recentInsightSummaries: this.recentInsightSummaries.slice(-5),
+        evaluationTrigger: trigger,
+      };
+
+      const result = await Promise.race([
+        this.flowEvaluator!.evaluate(context),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('eval timeout')), 8000)),
+      ]);
+
+      console.log(`[FlowState] LLM eval: isInFlow=${result.isInFlow}, desc="${result.flowDescription}", reason="${result.reasoning}"`);
+      return result;
+    } catch (error) {
+      console.warn('[FlowState] LLM eval failed, using fallback:', error);
+      return {
+        isInFlow: trigger === 'entering_flow',
+        confidence: 'low',
+        flowDescription: this.buildLocalFallbackDescription(),
+        reasoning: fallbackReason,
+      };
+    } finally {
+      this.isEvaluating = false;
+    }
+  }
+
+  /** 检查是否可以调用 LLM 评估（频率控制） */
+  private canEval(): boolean {
+    return Date.now() - this.lastEvalTime >= CONFIG.evalMinIntervalMs;
+  }
+
+  /** 本地降级：基于截屏分析生成简单描述 */
+  private buildLocalFallbackDescription(): string {
+    if (this.latestInsight) {
+      const project = this.latestInsight.projectName;
+      const detail = this.latestInsight.activityDetail;
+      if (project) return `${project} 开发`;
+      if (detail && detail.length <= 20) return detail;
+    }
+    return '深度工作';
+  }
+
+  // ===== 状态转换核心 =====
 
   private transitionTo(newState: FlowState, reason: string): void {
     const previousState = this.currentState;
@@ -166,43 +342,46 @@ export class FlowStateMachine extends EventEmitter {
       this.currentFlowSessionId = insertFlowSession(Date.now());
     }
 
-    // 心流结束时保存记录
+    // 心流结束时保存记录、清空描述
     if (previousState === 'in_flow' && newState !== 'recovering' && newState !== 'distracted') {
       this.endCurrentFlowSession();
+      this.flowDescription = '';
     }
 
     // distracted → idle 也意味着心流结束
     if (previousState === 'distracted' && newState === 'idle') {
       this.endCurrentFlowSession();
+      this.flowDescription = '';
     }
 
     this.currentState = newState;
     this.stateEnteredAt = Date.now();
+    this.pendingFlowEntry = false; // 状态已变，重置评估锁
 
     const change: FlowStateChange = {
       previousState,
       currentState: newState,
       timestamp: Date.now(),
       triggerReason: reason,
+      flowDescription: this.flowDescription || undefined,
     };
 
-    console.log(`[FlowState] ${previousState} → ${newState}: ${reason}`);
+    console.log(`[FlowState] ${previousState} → ${newState}: ${reason}${this.flowDescription ? ` [${this.flowDescription}]` : ''}`);
     this.emit('stateChange', change);
   }
 
-  /** 启动 IM 宽限期：30 秒内切回深度工作应用不算心流中断 */
+  /** 启动 IM 宽限期 */
   private startImGracePeriod(imBundleId: string): void {
-    if (this.inImGracePeriod) return; // 已在宽限期中，不重复启动
+    if (this.inImGracePeriod) return;
     this.inImGracePeriod = true;
     console.log(`[FlowState] IM 宽限期开始 (${CONFIG.imGracePeriodSec}s): ${imBundleId}`);
 
     this.imGraceTimer = setTimeout(() => {
-      // 宽限期到了还没切回 → 正式判定心流中断
       if (this.currentState === 'in_flow' && this.inImGracePeriod) {
         this.inImGracePeriod = false;
         this.imGraceTimer = null;
         this.flowInterruptions++;
-        this.transitionTo('distracted', `IM 停留超过 ${CONFIG.imGracePeriodSec} 秒 (${imBundleId})`);
+        this.requestFlowExitEval(`IM 停留超过 ${CONFIG.imGracePeriodSec} 秒 (${imBundleId})`);
       }
     }, CONFIG.imGracePeriodSec * 1000);
   }

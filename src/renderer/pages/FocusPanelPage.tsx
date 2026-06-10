@@ -4,6 +4,7 @@ interface FlowInfo {
   state: string;
   durationMinutes: number;
   flowDurationMinutes: number;
+  flowDescription?: string;
 }
 
 interface AlertRecord {
@@ -59,7 +60,11 @@ export function FocusPanelPage() {
         </div>
         <div className="focus-hero-right">
           <div className="focus-state-label" style={{ color: config.color }}>{config.label}</div>
-          <div className="focus-state-desc">{config.desc}</div>
+          <div className="focus-state-desc">
+            {flow.flowDescription && (flow.state === 'in_flow' || flow.state === 'recovering')
+              ? flow.flowDescription
+              : config.desc}
+          </div>
           <div className="focus-timer">{fmtDuration(sessionMinutes)}</div>
           <div className="focus-timer-label">{flow.state === 'in_flow' ? '本次心流时长' : '当前状态持续'}</div>
         </div>

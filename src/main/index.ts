@@ -7,6 +7,16 @@ import { getApiKey } from './ai-service';
 import { getDatabase, closeDatabase } from './database';
 import { CatAlert, FlowState } from '../shared/types';
 
+// 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
+process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EPIPE') return;
+  throw err;
+});
+process.stderr.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EPIPE') return;
+  throw err;
+});
+
 let tray: Tray | null = null;
 let mainWindow: BrowserWindow | null = null;
 let collector: Collector | null = null;

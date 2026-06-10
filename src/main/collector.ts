@@ -2,6 +2,7 @@ import { HelperBridge } from './helper-bridge';
 import { FlowStateMachine } from './flow-state-machine';
 import { CatAdvisor } from './cat-advisor';
 import { ScreenshotService } from './screenshot-service';
+import { AgentTaskMonitor } from './agent-task-monitor';
 import { evaluateFlowState } from './ai-service';
 // import { GitTracker } from './git-tracker';
 import {
@@ -13,7 +14,7 @@ import {
   WindowFocusEvent, KeyboardRhythmEvent, AppSwitchEvent,
   MouseActivityEvent, BrowserUrlEvent, SystemStateEvent,
   ScreenLockEvent, ClipboardFlowEvent, CatAlert, ScreenshotInsight,
-  FlowEvaluator,
+  FlowEvaluator, AgentTaskAnomaly, AgentTaskEntry,
   // GitSnapshot,
 } from '../shared/types';
 
@@ -26,8 +27,10 @@ export class Collector {
   private flowMachine: FlowStateMachine;
   private advisor: CatAdvisor;
   private screenshotService: ScreenshotService;
+  private taskMonitor: AgentTaskMonitor;
   // private gitTracker: GitTracker;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
+  private tickCount: number = 0;
   private onAlert: ((alert: CatAlert) => void) | null = null;
 
   constructor() {
@@ -35,16 +38,26 @@ export class Collector {
     this.flowMachine = new FlowStateMachine();
     this.advisor = new CatAdvisor(this.flowMachine);
     this.screenshotService = new ScreenshotService();
+    this.taskMonitor = new AgentTaskMonitor();
     // this.gitTracker = new GitTracker();
 
     // 注入 LLM 心流评估器
     const flowEvaluator: FlowEvaluator = { evaluate: (ctx) => evaluateFlowState(ctx) };
     this.flowMachine.setFlowEvaluator(flowEvaluator);
+
+    // AgentTask 异常 → CatAdvisor 事件
+    this.taskMonitor.setAnomalyHandler((anomaly: AgentTaskAnomaly) => {
+      this.advisor.onAgentTaskAnomaly(anomaly);
+    });
+    this.taskMonitor.setCompletionHandler((task: AgentTaskEntry) => {
+      this.advisor.onAgentTaskCompleted(task);
+    });
   }
 
   getFlowMachine(): FlowStateMachine { return this.flowMachine; }
   getAdvisor(): CatAdvisor { return this.advisor; }
   getScreenshotService(): ScreenshotService { return this.screenshotService; }
+  getTaskMonitor(): AgentTaskMonitor { return this.taskMonitor; }
 
   setAlertHandler(handler: (alert: CatAlert) => void): void {
     this.onAlert = handler;
@@ -170,6 +183,11 @@ export class Collector {
   private startFlowTick(): void {
     this.tickInterval = setInterval(() => {
       this.flowMachine.tick();
+      this.tickCount++;
+      // 每 10 次 tick（约 5 分钟）巡检一次 AgentTask
+      if (this.tickCount % 10 === 0) {
+        this.taskMonitor.patrol();
+      }
     }, 30 * 1000);
   }
 }

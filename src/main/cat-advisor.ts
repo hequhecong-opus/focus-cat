@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import {
   CatAlert, FlowStateChange, ScreenshotInsight, GitSnapshot,
   IM_BUNDLE_IDS, ENTERTAINMENT_DOMAINS,
+  AgentTaskAnomaly, AgentTaskEntry,
 } from '../shared/types';
 import { FlowStateMachine } from './flow-state-machine';
 import { getApiKey } from './ai-service';
@@ -137,6 +138,31 @@ export class CatAdvisor extends EventEmitter {
       this.pushEvent('browser', `访问娱乐网站 ${domain}`);
       this.requestHeartbeat();
     }
+  }
+
+  // ===== AgentTask 监控事件 =====
+
+  onAgentTaskAnomaly(anomaly: AgentTaskAnomaly): void {
+    if (!this.enabled) return;
+    const typeLabels: Record<AgentTaskAnomaly['type'], string> = {
+      stuck: '⏰ 任务卡死',
+      failed: '❌ 任务失败',
+      waiting_decision: '🤔 等待决策',
+    };
+    const label = typeLabels[anomaly.type];
+    const duration = anomaly.durationMinutes >= 60
+      ? `${Math.round(anomaly.durationMinutes / 60)}h${anomaly.durationMinutes % 60}m`
+      : `${anomaly.durationMinutes}m`;
+    this.pushEvent('agent_task',
+      `${label}: "${anomaly.summary}" (已运行${duration}), ${anomaly.detail}`
+    );
+    this.requestHeartbeat();
+  }
+
+  onAgentTaskCompleted(task: AgentTaskEntry): void {
+    if (!this.enabled) return;
+    this.pushEvent('agent_task', `✅ 任务完成: "${task.summary}" (${task.status})`);
+    this.requestHeartbeat();
   }
 
   // ===== 心流状态监听 =====

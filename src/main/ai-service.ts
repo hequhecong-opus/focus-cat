@@ -75,6 +75,15 @@ interface DayAnalysisInput {
   };
   /** 昨日日报（供 AI 纵向对比参考） */
   yesterdayReport?: DailyReport;
+  /** AgentTask 任务汇总 */
+  agentTaskSummary?: {
+    totalTasks: number;
+    completedToday: number;
+    failedToday: number;
+    inProgress: number;
+    waitingDecision: number;
+    tasks: Array<{ taskId: string; summary: string; status: string; startTime: string; endTime: string }>;
+  };
 }
 
 /** 生成 AI 日报 */
@@ -196,6 +205,23 @@ ${topApps.map(a => `- ${a.name}: ${a.minutes} 分钟`).join('\n')}`;
       prompt += `- 工作相关浏览：约 ${browsing.workMinutes} 分钟\n`;
       prompt += `- 娱乐浏览：约 ${browsing.entertainmentMinutes} 分钟\n`;
       prompt += `- 常访问网站：${browsing.topDomains.slice(0, 5).map(d => d.domain).join('、')}`;
+    }
+  }
+
+  // AgentTask 任务概况
+  if (input.agentTaskSummary && input.agentTaskSummary.totalTasks > 0) {
+    const ats = input.agentTaskSummary;
+    prompt += `\n\n## Agent Task 任务概况\n`;
+    prompt += `- 总任务数：${ats.totalTasks}\n`;
+    prompt += `- 今日完成：${ats.completedToday}\n`;
+    prompt += `- 进行中：${ats.inProgress}\n`;
+    if (ats.failedToday > 0) prompt += `- 今日失败：${ats.failedToday}\n`;
+    if (ats.waitingDecision > 0) prompt += `- 等待决策：${ats.waitingDecision}\n`;
+    if (ats.tasks.length > 0) {
+      prompt += `- 任务列表：\n`;
+      for (const task of ats.tasks.slice(0, 10)) {
+        prompt += `  - [${task.status}] ${task.summary}（${task.startTime}${task.endTime ? ' ~ ' + task.endTime : ''}）\n`;
+      }
     }
   }
 

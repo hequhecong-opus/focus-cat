@@ -201,6 +201,50 @@ export interface FlowEvaluator {
   evaluate(context: FlowEvalContext): Promise<FlowEvalResult>;
 }
 
+// ===== AgentTask 监控 =====
+
+/** AgentTask 索引表中的一条任务记录 */
+export interface AgentTaskEntry {
+  taskId: string;
+  summary: string;
+  startTime: string;
+  endTime: string;
+  status: string;
+  retryCount: number;
+  priority: string;
+  agent: string;
+  outputLink: string;
+  taskFilePath: string;
+}
+
+/** AgentTask 最后一条 checkpoint */
+export interface AgentTaskCheckpoint {
+  timestamp: string;
+  description: string;
+  nextAction: string;
+  state: string;
+}
+
+/** AgentTask 异常信息 */
+export interface AgentTaskAnomaly {
+  taskId: string;
+  summary: string;
+  type: 'stuck' | 'failed' | 'waiting_decision';
+  detail: string;
+  durationMinutes: number;
+}
+
+/** AgentTask 汇总（供日报和前端使用） */
+export interface AgentTaskSummary {
+  totalTasks: number;
+  completedToday: number;
+  failedToday: number;
+  inProgress: number;
+  waitingDecision: number;
+  tasks: AgentTaskEntry[];
+  anomalies: AgentTaskAnomaly[];
+}
+
 /** 日报 - 工作流水线条目 */
 export interface WorkTimelineEntry {
   timeRange: string;

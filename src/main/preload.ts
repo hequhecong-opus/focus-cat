@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 今日提醒记录
   getTodayAlerts: () => ipcRenderer.invoke('advisor:today-alerts'),
 
+  // AgentTask 任务汇总
+  getAgentTaskSummary: () => ipcRenderer.invoke('agent-task:summary'),
+
   // 导航事件监听
   onNavigate: (callback: (page: string) => void) => {
     ipcRenderer.on('navigate', (_event, page) => callback(page));

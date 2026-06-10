@@ -50,6 +50,9 @@ app.whenReady().then(async () => {
     updateTrayIcon(change.currentState);
   });
 
+  // 注入 AgentTask 监控器到日报调度器
+  reportScheduler.setTaskMonitor(collector.getTaskMonitor());
+
   // 启动日报调度
   reportScheduler.start((date) => {
     showNotification('日报已更新 📊', `${date} 的工作日报已更新喵~`);

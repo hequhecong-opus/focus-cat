@@ -6,6 +6,7 @@ import {
 } from './database';
 import { generateDailyReport } from './ai-service';
 import { WorkModeStats, APP_CATEGORY, WorkMode, ScreenshotInsight, ENTERTAINMENT_DOMAINS } from '../shared/types';
+import { AgentTaskMonitor } from './agent-task-monitor';
 
 /**
  * 日报调度器
@@ -14,6 +15,12 @@ import { WorkModeStats, APP_CATEGORY, WorkMode, ScreenshotInsight, ENTERTAINMENT
 export class ReportScheduler {
   private cronJob: cron.ScheduledTask | null = null;
   private onReportGenerated: ((date: string) => void) | null = null;
+  private taskMonitor: AgentTaskMonitor | null = null;
+
+  /** 注入 AgentTask 监控器（供日报使用） */
+  setTaskMonitor(monitor: AgentTaskMonitor): void {
+    this.taskMonitor = monitor;
+  }
 
   start(onReportGenerated?: (date: string) => void): void {
     this.onReportGenerated = onReportGenerated || null;
@@ -108,6 +115,7 @@ export class ReportScheduler {
       gitSummary,
       browsingSummary,
       yesterdayReport: yesterdayReport || undefined,
+      agentTaskSummary: this.buildAgentTaskSummary(),
     });
 
     saveDailyReport(report);
@@ -116,6 +124,27 @@ export class ReportScheduler {
     if (this.onReportGenerated) {
       this.onReportGenerated(dateStr);
     }
+  }
+
+  /** 构建 AgentTask 汇总数据供日报使用 */
+  private buildAgentTaskSummary(): { totalTasks: number; completedToday: number; failedToday: number; inProgress: number; waitingDecision: number; tasks: Array<{ taskId: string; summary: string; status: string; startTime: string; endTime: string }> } | undefined {
+    if (!this.taskMonitor) return undefined;
+    const summary = this.taskMonitor.getTaskSummary();
+    if (summary.totalTasks === 0) return undefined;
+    return {
+      totalTasks: summary.totalTasks,
+      completedToday: summary.completedToday,
+      failedToday: summary.failedToday,
+      inProgress: summary.inProgress,
+      waitingDecision: summary.waitingDecision,
+      tasks: summary.tasks.map(t => ({
+        taskId: t.taskId,
+        summary: t.summary,
+        status: t.status,
+        startTime: t.startTime,
+        endTime: t.endTime,
+      })),
+    };
   }
 }
 

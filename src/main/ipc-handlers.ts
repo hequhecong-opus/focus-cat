@@ -89,6 +89,11 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
   ipcMain.handle('advisor:today-alerts', () => {
     return collector.getAdvisor().getTodayAlerts();
   });
+
+  // AgentTask 任务汇总
+  ipcMain.handle('agent-task:summary', () => {
+    return collector.getTaskMonitor().getTaskSummary();
+  });
 }
 
 function maskApiKey(key: string): string {

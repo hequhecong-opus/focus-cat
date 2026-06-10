@@ -21,13 +21,15 @@ const RETENTION_DAYS = 2;
 const INSIGHT_HISTORY_SIZE = 30;
 
 export class ScreenshotService extends EventEmitter {
-  private isProcessing: boolean = false;
+  private isAnalyzing: boolean = false;
   private enabled: boolean = true;
   private consecutiveErrorScreenshots: number = 0;
   private consecutiveEntertainmentScreenshots: number = 0;
   private latestInsight: ScreenshotInsight | null = null;
   /** 最近 N 次截屏分析结果，用于给 VLM 提供上下文 */
   private recentInsights: ScreenshotInsight[] = [];
+  /** 待分析队列：压缩后的图片路径 + 时间戳（最多保留 1 张，新的覆盖旧的） */
+  private pendingAnalysis: { compressedPath: string; timestamp: number } | null = null;
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -69,14 +71,7 @@ export class ScreenshotService extends EventEmitter {
 
   /** 当 Swift Helper 发来 screenshot_ready 事件时调用 */
   async onScreenshotReady(payload: { timestamp: number; filePath: string; error?: string }): Promise<void> {
-    if (!this.enabled) {
-      console.log('[ScreenshotService] Skipped: disabled');
-      return;
-    }
-    if (this.isProcessing) {
-      console.log('[ScreenshotService] Skipped: already processing');
-      return;
-    }
+    if (!this.enabled) return;
 
     if (payload.error || !payload.filePath) {
       console.log('[ScreenshotService] Swift Helper capture failed');
@@ -84,41 +79,53 @@ export class ScreenshotService extends EventEmitter {
     }
 
     const screenshotPath = payload.filePath;
-    if (!fs.existsSync(screenshotPath)) {
-      console.log('[ScreenshotService] Screenshot file not found:', screenshotPath);
-      return;
-    }
+    if (!fs.existsSync(screenshotPath)) return;
 
-    const apiKey = await getApiKey();
-    if (!apiKey) {
-      console.log('[ScreenshotService] Skipped: no API key');
-      this.deleteFile(screenshotPath);
-      return;
-    }
-
-    console.log('[ScreenshotService] Processing screenshot:', screenshotPath);
-
-    this.isProcessing = true;
+    // 阶段 1：压缩（< 1s，始终执行，不被 VLM 分析阻塞）
     const compressedPath = path.join(SCREENSHOT_DIR, `compressed_${payload.timestamp}.jpg`);
-
     try {
-      // 1. 压缩到 480p JPEG
       await sharp(screenshotPath)
         .resize(1280, 720, { fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 60 })
         .toFile(compressedPath);
-
-      // 2. 删除原图 PNG
       this.deleteFile(screenshotPath);
+    } catch (error) {
+      console.error('[ScreenshotService] Compress error:', error);
+      this.deleteFile(screenshotPath);
+      return;
+    }
 
-      // 3. 转 base64 送模型分析
+    // 阶段 2：异步 VLM 分析（不阻塞下一次截屏）
+    if (this.isAnalyzing) {
+      // 分析正忙 → 用最新截屏替换待分析队列（只保留最新一张）
+      if (this.pendingAnalysis) {
+        this.deleteFile(this.pendingAnalysis.compressedPath);
+      }
+      this.pendingAnalysis = { compressedPath, timestamp: payload.timestamp };
+      console.log('[ScreenshotService] Queued for analysis (VLM busy)');
+      return;
+    }
+
+    await this.analyzeScreenshot(compressedPath);
+  }
+
+  /** 执行 VLM 分析并处理队列中的下一张 */
+  private async analyzeScreenshot(compressedPath: string): Promise<void> {
+    const apiKey = await getApiKey();
+    if (!apiKey) {
+      this.deleteFile(compressedPath);
+      return;
+    }
+
+    this.isAnalyzing = true;
+    console.log('[ScreenshotService] Analyzing:', compressedPath);
+
+    try {
       const imageBuffer = fs.readFileSync(compressedPath);
       const base64Image = imageBuffer.toString('base64');
 
-      // 4. 发送多模态模型分析
       const insight = await this.analyzeWithVlm(apiKey, base64Image);
 
-      // 5. 存储结果并更新历史
       insertScreenshotInsight(insight);
       this.latestInsight = insight;
       this.recentInsights.push(insight);
@@ -126,21 +133,22 @@ export class ScreenshotService extends EventEmitter {
         this.recentInsights.shift();
       }
 
-      // 6. 更新连续计数器
       this.updateConsecutiveCounters(insight);
-
-      // 7. 发出事件供猫咪陪伴引擎消费
       this.emit('insight', insight);
-
-      // 8. 清理过期截屏
       this.cleanupOldScreenshots();
 
       console.log(`[ScreenshotService] ${insight.primaryActivity}: ${insight.activityDetail}`);
     } catch (error) {
-      console.error('[ScreenshotService] Error:', error);
-      this.deleteFile(screenshotPath);
+      console.error('[ScreenshotService] VLM error:', error);
     } finally {
-      this.isProcessing = false;
+      this.isAnalyzing = false;
+
+      // 处理队列中等待的截屏
+      if (this.pendingAnalysis) {
+        const pending = this.pendingAnalysis;
+        this.pendingAnalysis = null;
+        this.analyzeScreenshot(pending.compressedPath);
+      }
     }
   }
 

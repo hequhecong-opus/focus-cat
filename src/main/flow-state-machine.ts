@@ -14,6 +14,8 @@ const CONFIG = {
   distractionTimeoutSec: 10 * 60,
   /** 恢复期持续秒数 */
   recoveryDurationSec: 5 * 60,
+  /** IM 切换宽限期（秒）：心流中短暂查看 IM 不算中断 */
+  imGracePeriodSec: 30,
 };
 
 /**
@@ -28,6 +30,9 @@ export class FlowStateMachine extends EventEmitter {
   private currentFlowSessionId: number | null = null;
   private flowInterruptions: number = 0;
   private flowStartTime: number = 0;
+  /** IM 宽限期定时器：心流中短暂查看 IM 不算中断 */
+  private imGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private inImGracePeriod: boolean = false;
 
   getState(): FlowState {
     return this.currentState;
@@ -44,6 +49,7 @@ export class FlowStateMachine extends EventEmitter {
 
   /** 应用退出时调用，保存正在进行的心流会话 */
   stop(): void {
+    this.clearImGraceTimer();
     this.endCurrentFlowSession();
   }
 
@@ -77,9 +83,14 @@ export class FlowStateMachine extends EventEmitter {
 
       case 'in_flow':
         if (isImApp) {
-          this.flowInterruptions++;
-          this.transitionTo('distracted', `心流被 IM 打断 (${bundleId})`);
+          // 进入宽限期：30 秒内切回不算中断
+          this.startImGracePeriod(bundleId);
+        } else if (this.inImGracePeriod && isDeepWorkApp) {
+          // 宽限期内切回深度工作，取消中断判定
+          this.clearImGraceTimer();
+          console.log('[FlowState] IM 宽限期内切回，心流保持');
         } else if (this.isSwitchingTooFast()) {
+          this.clearImGraceTimer();
           this.flowInterruptions++;
           this.transitionTo('distracted', '窗口切换过于频繁');
         }
@@ -177,6 +188,31 @@ export class FlowStateMachine extends EventEmitter {
 
     console.log(`[FlowState] ${previousState} → ${newState}: ${reason}`);
     this.emit('stateChange', change);
+  }
+
+  /** 启动 IM 宽限期：30 秒内切回深度工作应用不算心流中断 */
+  private startImGracePeriod(imBundleId: string): void {
+    if (this.inImGracePeriod) return; // 已在宽限期中，不重复启动
+    this.inImGracePeriod = true;
+    console.log(`[FlowState] IM 宽限期开始 (${CONFIG.imGracePeriodSec}s): ${imBundleId}`);
+
+    this.imGraceTimer = setTimeout(() => {
+      // 宽限期到了还没切回 → 正式判定心流中断
+      if (this.currentState === 'in_flow' && this.inImGracePeriod) {
+        this.inImGracePeriod = false;
+        this.imGraceTimer = null;
+        this.flowInterruptions++;
+        this.transitionTo('distracted', `IM 停留超过 ${CONFIG.imGracePeriodSec} 秒 (${imBundleId})`);
+      }
+    }, CONFIG.imGracePeriodSec * 1000);
+  }
+
+  private clearImGraceTimer(): void {
+    this.inImGracePeriod = false;
+    if (this.imGraceTimer) {
+      clearTimeout(this.imGraceTimer);
+      this.imGraceTimer = null;
+    }
   }
 
   private endCurrentFlowSession(): void {

@@ -73,8 +73,8 @@ interface DayAnalysisInput {
     entertainmentMinutes: number;
     workMinutes: number;
   };
-  /** 昨日日报（供 AI 纵向对比参考） */
-  yesterdayReport?: DailyReport;
+  /** 近 7 天日报（供 AI 纵向对比参考，按日期倒序） */
+  recentReports?: DailyReport[];
   /** AgentTask 任务汇总 */
   agentTaskSummary?: {
     totalTasks: number;
@@ -225,23 +225,21 @@ ${topApps.map(a => `- ${a.name}: ${a.minutes} 分钟`).join('\n')}`;
     }
   }
 
-  // 注入昨日日报供纵向对比
-  if (input.yesterdayReport) {
-    const yr = input.yesterdayReport;
-    prompt += `\n\n## 昨日日报（供纵向对比参考）\n`;
-    prompt += `- 日期：${yr.date}\n`;
-    prompt += `- 总工作时长：${yr.totalWorkMinutes} 分钟\n`;
-    prompt += `- 深度工作：${yr.deepWorkMinutes} 分钟\n`;
-    prompt += `- 最长心流：${yr.longestFlowMinutes} 分钟\n`;
-    prompt += `- 心流被打断：${yr.flowInterruptions} 次\n`;
-    prompt += `- 总结：${yr.narrative}\n`;
-    if (yr.diagnosis && yr.diagnosis.length > 0) {
-      prompt += `- 昨日问题：${yr.diagnosis.map(d => d.problem).join('；')}\n`;
+  // 注入近 7 天日报供纵向对比
+  if (input.recentReports && input.recentReports.length > 0) {
+    prompt += `\n\n## 过去 ${input.recentReports.length} 天的日报（供纵向对比参考，从近到远）\n`;
+    for (const report of input.recentReports) {
+      prompt += `\n### ${report.date}\n`;
+      prompt += `- 总工作：${report.totalWorkMinutes}分钟 | 深度工作：${report.deepWorkMinutes}分钟 | 最长心流：${report.longestFlowMinutes}分钟 | 心流被打断：${report.flowInterruptions}次\n`;
+      prompt += `- 总结：${report.narrative}\n`;
+      if (report.diagnosis && report.diagnosis.length > 0) {
+        prompt += `- 问题：${report.diagnosis.map(d => d.problem).join('；')}\n`;
+      }
+      if (report.structuredSuggestions && report.structuredSuggestions.length > 0) {
+        prompt += `- 建议：${report.structuredSuggestions.map(s => s.action).join('；')}\n`;
+      }
     }
-    if (yr.structuredSuggestions && yr.structuredSuggestions.length > 0) {
-      prompt += `- 昨日建议：${yr.structuredSuggestions.map(s => s.action).join('；')}\n`;
-    }
-    prompt += `\n请对比昨日数据和建议，分析今天是否有改善，并在 diagnosis 或 suggestions 中体现。`;
+    prompt += `\n请对比近几天的数据趋势和建议落实情况，分析今天是否有改善，并在 diagnosis 或 suggestions 中体现。`;
   }
 
   prompt += `\n\n---\n\n请输出 JSON 格式：

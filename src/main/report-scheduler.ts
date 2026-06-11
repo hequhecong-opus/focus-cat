@@ -2,7 +2,7 @@ import cron from 'node-cron';
 import {
   getWindowEvents, getAppSwitchEvents, getKeyboardEvents,
   getScreenshotInsights, getGitSnapshots, getBrowserUrlEvents,
-  saveDailyReport, getDailyReport,
+  saveDailyReport, getDailyReport, getRecentReports,
 } from './database';
 import { generateDailyReport } from './ai-service';
 import { WorkModeStats, APP_CATEGORY, WorkMode, ScreenshotInsight, ENTERTAINMENT_DOMAINS } from '../shared/types';
@@ -91,10 +91,8 @@ export class ReportScheduler {
     // 新增：浏览行为分析
     const browsingSummary = summarizeBrowsing(browserUrlEvents);
 
-    // 查询昨日日报供 AI 参考（纵向对比+建议跟踪）
-    const yesterday = new Date(startTs - 24 * 60 * 60 * 1000);
-    const yesterdayStr = formatDateStr(yesterday);
-    const yesterdayReport = getDailyReport(yesterdayStr);
+    // 查询近 7 天日报供 AI 参考（纵向对比+趋势分析）
+    const recentReports = getRecentReports(7).filter(r => r.date !== dateStr);
 
     const report = await generateDailyReport({
       date: dateStr,
@@ -114,7 +112,7 @@ export class ReportScheduler {
       activityDistribution,
       gitSummary,
       browsingSummary,
-      yesterdayReport: yesterdayReport || undefined,
+      recentReports: recentReports.length > 0 ? recentReports : undefined,
       agentTaskSummary: this.buildAgentTaskSummary(),
     });
 

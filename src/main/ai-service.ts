@@ -630,7 +630,7 @@ export async function classifyAgentTasks(
     const userPrompt = `任务列表：\n${taskSummaries.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
 
     const response = await client.chat.completions.create({
-      model: 'qwen3-0.6b',
+      model: 'qwen3.7-plus',
       messages: [
         { role: 'system', content: TASK_CLASSIFY_SYSTEM_PROMPT },
         { role: 'user', content: userPrompt },

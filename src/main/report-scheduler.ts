@@ -131,13 +131,26 @@ export class ReportScheduler {
     if (!this.taskMonitor) return undefined;
     const summary = this.taskMonitor.getTaskSummary();
     if (summary.totalTasks === 0) return undefined;
+
+    // 只暴露当天相关的任务给 LLM（当天启动的 + 当天完成的 + 仍在运行中的）
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayTasks = summary.tasks.filter(t =>
+      t.startTime.startsWith(todayStr) ||
+      t.endTime.startsWith(todayStr) ||
+      t.status === '运作中' ||
+      t.status === '重试中' ||
+      t.status === '等待人工决策'
+    );
+
+    if (todayTasks.length === 0) return undefined;
+
     return {
-      totalTasks: summary.totalTasks,
+      totalTasks: todayTasks.length,
       completedToday: summary.completedToday,
       failedToday: summary.failedToday,
       inProgress: summary.inProgress,
       waitingDecision: summary.waitingDecision,
-      tasks: summary.tasks.map(t => ({
+      tasks: todayTasks.map(t => ({
         taskId: t.taskId,
         summary: t.summary,
         status: t.status,

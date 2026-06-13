@@ -3,6 +3,7 @@ import { FlowStateMachine } from './flow-state-machine';
 import { CatAdvisor } from './cat-advisor';
 import { ScreenshotService } from './screenshot-service';
 import { AgentTaskMonitor } from './agent-task-monitor';
+import { FridayBridge } from './friday-bridge';
 import { evaluateFlowState } from './ai-service';
 // import { GitTracker } from './git-tracker';
 import {
@@ -28,17 +29,19 @@ export class Collector {
   private advisor: CatAdvisor;
   private screenshotService: ScreenshotService;
   private taskMonitor: AgentTaskMonitor;
+  private fridayBridge: FridayBridge | null = null;
   // private gitTracker: GitTracker;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private tickCount: number = 0;
   private onAlert: ((alert: CatAlert) => void) | null = null;
 
-  constructor() {
+  constructor(fridayBridge?: FridayBridge) {
     this.helperBridge = new HelperBridge();
     this.flowMachine = new FlowStateMachine();
     this.advisor = new CatAdvisor(this.flowMachine);
     this.screenshotService = new ScreenshotService();
     this.taskMonitor = new AgentTaskMonitor();
+    this.fridayBridge = fridayBridge || null;
     // this.gitTracker = new GitTracker();
 
     // 注入 LLM 心流评估器
@@ -144,6 +147,15 @@ export class Collector {
     this.helperBridge.on('screenshot_skipped', (payload: { timestamp: number; reason: string }) => {
       console.log(`[Collector] Screenshot skipped: ${payload.reason}`);
     });
+
+    // FridayBridge: 监听心流状态变化并转发
+    if (this.fridayBridge) {
+      this.flowMachine.on('stateChange', (change) => {
+        const workspaceDir = process.cwd();
+        const event = this.fridayBridge!.buildFlowStateChangeEvent(change, workspaceDir);
+        this.fridayBridge!.publishEvent(event);
+      });
+    }
   }
 
   // ===== 截屏理解事件 =====
@@ -158,6 +170,13 @@ export class Collector {
       // 将截屏上下文注入心流状态机，供 LLM 评估使用
       const summaries = this.screenshotService.getRecentInsightSummaries();
       this.flowMachine.updateInsightContext(insight, summaries);
+
+      // FridayBridge: 转发截屏理解事件
+      if (this.fridayBridge) {
+        const workspaceDir = process.cwd();
+        const event = this.fridayBridge.buildScreenshotInsightEvent(insight, workspaceDir);
+        this.fridayBridge.publishEvent(event);
+      }
     });
   }
 

@@ -2,6 +2,7 @@ import { app, BrowserWindow, Tray, Menu, nativeImage, Notification, screen } fro
 import path from 'path';
 import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
+import { FridayBridge } from './friday-bridge';
 import { registerIpcHandlers } from './ipc-handlers';
 import { getApiKey } from './ai-service';
 import { getDatabase, closeDatabase } from './database';
@@ -36,8 +37,25 @@ app.whenReady().then(async () => {
   // 初始化数据库
   getDatabase();
 
+  // 初始化 FridayBridge
+  const fridayPassword = process.env.FRIDAY_SERVER_PASSWORD || '';
+  const fridayServerUrl = 'http://localhost:8090';
+  const fridayEnabled = process.env.FRIDAY_BRIDGE_ENABLED !== 'false';
+
+  let fridayBridge: FridayBridge | undefined;
+  if (fridayEnabled && fridayPassword) {
+    fridayBridge = new FridayBridge({
+      serverUrl: fridayServerUrl,
+      password: fridayPassword,
+      enabled: fridayEnabled,
+    });
+    console.log('[FridayBridge] Initialized');
+  } else {
+    console.log('[FridayBridge] Disabled or no password configured');
+  }
+
   // 初始化采集器
-  collector = new Collector();
+  collector = new Collector(fridayBridge);
   reportScheduler = new ReportScheduler();
 
   // 注册 IPC

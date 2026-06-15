@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>从陪聊 AI 到驱动 AI：AgentTask 任务框架实践指南</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+    color: #1d1d1f;
+    background: #fff;
+    line-height: 1.8;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 60px 32px 80px; }
+
+  h1 { font-size: 28px; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.5px; }
+  .lead { color: #6e6e73; font-size: 15px; margin-bottom: 52px; }
+  h2 {
+    font-size: 20px; font-weight: 600; margin: 56px 0 16px;
+    padding-bottom: 8px; border-bottom: 1px solid #d2d2d7;
+    color: #1d1d1f; letter-spacing: -0.3px;
+  }
+  h3 { font-size: 16px; font-weight: 600; margin: 32px 0 10px; color: #1d1d1f; }
+  h4 { font-size: 14px; font-weight: 600; margin: 20px 0 8px; color: #424245; }
+  p { margin: 8px 0; font-size: 14px; color: #424245; }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13px; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #e8e8ed; }
+  th { font-weight: 600; color: #1d1d1f; background: #f5f5f7; }
+  td { color: #424245; }
+
+  code {
+    font-family: "SF Mono", "Fira Code", Menlo, monospace;
+    font-size: 12.5px; background: #f5f5f7; padding: 2px 6px;
+    border-radius: 4px; color: #1d1d1f;
+  }
+  pre {
+    background: #f5f5f7; border-radius: 8px; padding: 16px 20px;
+    font-family: "SF Mono", Menlo, monospace; font-size: 12.5px;
+    line-height: 1.6; overflow-x: auto; margin: 12px 0 20px; color: #424245;
+  }
+
+  ul, ol { margin: 8px 0 8px 22px; font-size: 14px; color: #424245; }
+  li { margin: 4px 0; }
+
+  .diagram { margin: 20px 0 28px; overflow-x: auto; }
+  .diagram svg { display: block; margin: 0 auto; }
+
+  hr { border: none; border-top: 1px solid #e8e8ed; margin: 48px 0; }
+  .footer { text-align: center; color: #a1a1a6; font-size: 12px; margin-top: 64px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>从陪聊 AI 到驱动 AI</h1>
+<p class="lead">AgentTask 任务框架实践指南 · 面向技术人员 · 2026-06</p>
+
+<h2>一个尴尬的现状</h2>
+<p>你可能已经习惯了这样的工作模式：打开 IDE，唤起 Copilot，描述需求，等它生成代码，review，提修改意见，再等，再 review……一天下来，感觉自己不像工程师，更像个人肉 prompt 调试器。</p>
+<p>AI 确实快了，但你的时间并没有被释放出来。你只是从"自己写代码"变成了"全程盯着 AI 写代码"。这不是杠杆，这是换了个姿势的体力劳动。</p>
+<p>问题的根源在于：<b>你把 AI 当成了对话对象，而不是执行单元</b>。</p>
+<p>对话是同步的、线性的、需要你持续在线的。而真正的杠杆应该是异步的、并行的、你可以离开的。就像你不会站在编译器旁边等它编完一样，你也不应该站在 AI 旁边等它写完。</p>
+<p>AgentTask 框架就是为了解决这个问题：<b>把"跟 AI 聊天"变成"给 AI 派活"</b>。</p>
+
+<hr>
+
+<h2>核心思路：任务即文件，进度即存档</h2>
+<p>整套框架的核心抽象只有一个：<b>Markdown 文件</b>。</p>
+<p>每个任务是一个 <code>.md</code> 文件，包含 frontmatter 元数据和结构化的任务本体。Agent 每完成一个原子动作，就往文件末尾追加一条 checkpoint。所有任务的索引汇总在 <code>~/agentTask/INDEX.md</code> 里，就是一张表格。</p>
+<p>为什么选 Markdown 而不是数据库或 API？三个原因：</p>
+<ol>
+  <li><b>人可读</b>。你用 vim、VS Code、甚至 cat 命令都能看。不需要装客户端，不需要连数据库。排查问题时直接打开文件就知道 Agent 做到哪了。</li>
+  <li><b>Git 友好</b>。任务文件可以纳入版本控制，checkpoint 历史天然可追溯。谁在什么时候改了什么状态，git log 一目了然。</li>
+  <li><b>追加写入安全</b>。checkpoint 只加不改，不存在并发冲突。Agent 崩了重启，读最后一条 checkpoint 就能续跑，不需要复杂的状态恢复逻辑。</li>
+</ol>
+<p>你可以把这个设计理解成"文件系统级的任务队列"。没有 broker，没有 worker，没有消息协议。就是一个文件夹里的一堆文本文件。简单到几乎不可能出错。</p>
+
+<hr>
+
+<h2>架构全景</h2>
+
+<div class="diagram">
+<svg viewBox="0 0 900 420" width="900" height="420" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6e6e73"/>
+    </marker>
+  </defs>
+
+  <!-- 背景框 -->
+  <rect x="0" y="0" width="900" height="420" rx="12" fill="#f5f5f7" stroke="#d2d2d7"/>
+
+  <!-- 左侧：任务创建 -->
+  <rect x="30" y="30" width="200" height="160" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="130" y="56" text-anchor="middle" font-size="13" font-weight="600" fill="#1d1d1f">任务创建</text>
+  <line x1="50" y1="66" x2="210" y2="66" stroke="#e8e8ed"/>
+  <text x="50" y="90" font-size="12" fill="#424245">按模板填写 .md 文件</text>
+  <text x="50" y="110" font-size="12" fill="#424245">定义目标 / 边界 / 验收</text>
+  <text x="50" y="130" font-size="12" fill="#424245">设定优先级 / 截止期</text>
+  <text x="50" y="150" font-size="12" fill="#424245">声明幂等规则</text>
+  <text x="50" y="176" font-size="11" fill="#6e6e73">人工 or 自动化脚本</text>
+
+  <!-- 箭头：任务创建 → 任务文件 -->
+  <line x1="230" y1="110" x2="280" y2="110" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+  <!-- 中间上：任务文件存储 -->
+  <rect x="280" y="30" width="220" height="160" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="390" y="56" text-anchor="middle" font-size="13" font-weight="600" fill="#1d1d1f">~/agentTask/</text>
+  <line x1="300" y1="66" x2="480" y2="66" stroke="#e8e8ed"/>
+  <text x="300" y="90" font-size="12" fill="#424245">INDEX.md（任务索引表）</text>
+  <text x="300" y="110" font-size="12" fill="#424245">{timestamp}_{概要}.md × N</text>
+  <text x="300" y="130" font-size="12" fill="#424245">checkpoint 只追加不删改</text>
+  <text x="300" y="150" font-size="12" fill="#424245">frontmatter 记录状态</text>
+  <text x="300" y="176" font-size="11" fill="#6e6e73">纯文本 · Git 可追踪</text>
+
+  <!-- 箭头：任务文件 → Agent 执行 -->
+  <line x1="500" y1="110" x2="550" y2="110" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+  <!-- 右侧上：Agent 执行 -->
+  <rect x="550" y="30" width="200" height="160" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="650" y="56" text-anchor="middle" font-size="13" font-weight="600" fill="#1d1d1f">Agent 执行</text>
+  <line x1="570" y1="66" x2="730" y2="66" stroke="#e8e8ed"/>
+  <text x="570" y="90" font-size="12" fill="#424245">读 frontmatter 判断模式</text>
+  <text x="570" y="110" font-size="12" fill="#424245">阶段 A：归档 + 建索引</text>
+  <text x="570" y="130" font-size="12" fill="#424245">阶段 B：执行 + checkpoint</text>
+  <text x="570" y="150" font-size="12" fill="#424245">阶段 C：终态回写</text>
+  <text x="570" y="176" font-size="11" fill="#6e6e73">QoderWork / Copilot / ...</text>
+
+  <!-- 箭头：Agent 执行 → 任务文件（回写 checkpoint） -->
+  <path d="M 650 190 L 650 220 L 390 220 L 390 190" fill="none" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <text x="520" y="214" font-size="10" fill="#6e6e73">追加 checkpoint</text>
+
+  <!-- 中间下：监控模块 -->
+  <rect x="280" y="250" width="220" height="140" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="390" y="276" text-anchor="middle" font-size="13" font-weight="600" fill="#1d1d1f">AgentTaskMonitor</text>
+  <line x1="300" y1="286" x2="480" y2="286" stroke="#e8e8ed"/>
+  <text x="300" y="310" font-size="12" fill="#424245">每 5 分钟扫描 INDEX.md</text>
+  <text x="300" y="330" font-size="12" fill="#424245">检测卡死 / 失败 / 等待决策</text>
+  <text x="300" y="350" font-size="12" fill="#424245">异常时读取 Task 详情</text>
+  <text x="300" y="376" font-size="11" fill="#6e6e73">专注喵后台常驻进程</text>
+
+  <!-- 箭头：任务文件 → 监控模块 -->
+  <line x1="390" y1="190" x2="390" y2="248" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <text x="398" y="224" font-size="10" fill="#6e6e73">读取</text>
+
+  <!-- 箭头：监控模块 → 通知 -->
+  <line x1="500" y1="320" x2="550" y2="320" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+  <!-- 右侧下：通知与日报 -->
+  <rect x="550" y="250" width="200" height="140" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="650" y="276" text-anchor="middle" font-size="13" font-weight="600" fill="#1d1d1f">通知 &amp; 日报</text>
+  <line x1="570" y1="286" x2="730" y2="286" stroke="#e8e8ed"/>
+  <text x="570" y="310" font-size="12" fill="#424245">Toast 通知（异常时）</text>
+  <text x="570" y="330" font-size="12" fill="#424245">钉钉 @owner（escalate）</text>
+  <text x="570" y="350" font-size="12" fill="#424245">日报注入任务汇总</text>
+  <text x="570" y="376" font-size="11" fill="#6e6e73">LLM 生成语义化摘要</text>
+
+  <!-- 左下角：Web Tab -->
+  <rect x="30" y="250" width="200" height="140" rx="8" fill="#fff" stroke="#d2d2d7"/>
+  <text x="130" y="276" text-anchor="middle" font-size="13" font-weight="600" fill="#1d1d1f">Web Tab 展示</text>
+  <line x1="50" y1="286" x2="210" y2="286" stroke="#e8e8ed"/>
+  <text x="50" y="310" font-size="12" fill="#424245">概览统计面板</text>
+  <text x="50" y="330" font-size="12" fill="#424245">LLM 智能项目归类</text>
+  <text x="50" y="350" font-size="12" fill="#424245">历史任务列表 + 详情</text>
+  <text x="50" y="376" font-size="11" fill="#6e6e73">专注喵侧边栏</text>
+
+  <!-- 箭头：监控模块 → Web Tab -->
+  <line x1="280" y1="320" x2="230" y2="320" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <text x="240" y="314" font-size="10" fill="#6e6e73">IPC</text>
+
+</svg>
+</div>
+
+<p>数据流很直接：人创建任务文件 → Agent 读取并执行、回写 checkpoint → 监控模块定期扫描索引表 → 异常时通知、正常时入日报。整个过程没有中心化的调度服务，全靠文件系统和定时轮询。简单，但够用。</p>
+
+<hr>
+
+<h2>模板结构拆解</h2>
+<p>下面是完整的任务模板（v4）。几个关键设计点单独说明。</p>
+<p><b>但你通常不需要手写这个模板。</b>实际工作流是：你跟 AI 描述完任务背景和预期目标，然后说一句"你先按照 agentTask 模板输出 Task 清单"，AI 就会根据模板自动生成填好内容的任务文件。你只需要 review 一下边界和验收条件是否准确，确认后让它开始执行就行。模板是约束 AI 输出格式的脚手架，不是给你手填的表单。</p>
+
+<pre>---
+task_id: ""
+status: ""              # 运作中|运行成功|部分成功|重试中|多次重试失败|等待人工决策|用户中止
+phase: ""               # A|B|C
+checkpoint_count: 0
+owner: 何从
+agent: ""               # 执行者自填。在新建agentTask时勿填，等agentTask执行时再填
+llm: ""                 # 使用的模型。在新建agentTask时勿填，等agentTask执行时再填
+priority: ""            # P0阻塞 / P1当天 / P2本周
+deadline: async
+created_at: ""
+finished_at: ""
+output_dir: ""
+---
+
+# 执行协议 v4.0
+
+&gt; **首次拿到这份文件，第一动作是读 frontmatter 判断模式，不是干活。**
+
+## 模式判断
+
+- `status` 为空 或 `checkpoint_count` == 0 → **首次运行**，走阶段 A
+- `status` == "运作中" 且 `checkpoint_count` &gt; 0 → **续跑模式**，走续跑流程
+
+## 续跑流程
+
+1. 读末条 checkpoint 的 `next_action` 和 `state`
+2. **校验前置**：任务文件 / 产出目录 / 备份 / DB连接 是否仍有效
+   - 任一失效 → 写 checkpoint `等待人工决策`，停止，按通知策略 escalate
+3. **幂等判断**：下一步是否已部分完成？
+   - 末条 checkpoint 有 `assertions` → 逐条验证，全过则该步已完成可跳过
+   - 无 assertions 或验证失败 → 回滚到上一条 assertions 全过的 checkpoint 稳态
+   - **绝不在不确定状态下覆盖性重跑**
+4. 追加一条 `续跑启动` checkpoint，从 `next_action` 继续阶段 B
+
+## 阶段 A：开工归档（仅首次）
+
+1. `date "+%Y%m%d_%H%M%S"` 取时间戳，生成文件名 `{时间戳}_{概要≤20字}.md`
+2. 创建 `~/agentTask/`（不存在则建），将本文件完整写入
+3. 更新 `~/agentTask/INDEX.md`（不存在则按末尾模板创建）
+4. 更新 frontmatter：`status: 运作中`, `phase: A`, `created_at: {时间}`
+5. 追加 checkpoint：`阶段A完成`，`next_action: 阶段B step1`
+6. 回执：`已归档：~/agentTask/{文件名}`
+7. 进入阶段 B
+
+## 阶段 B：执行 + checkpoint
+
+每完成一个**原子动作**（= 崩溃后能从此处无歧义续跑）追加一条 checkpoint。
+更新 frontmatter：`phase: B`, `checkpoint_count` 递增。
+
+## 阶段 C：终态回写
+
+1. 更新 INDEX.md 本行：填 结束时间 / 状态 / 重试次数 / 产出链接
+2. 更新 frontmatter：`status: {终态}`, `phase: C`, `finished_at: {时间}`
+3. 追加末条 checkpoint：`阶段C完成，状态={枚举}，next_action=END`
+4. 回执：`已更新索引：{task_id} -&gt; {状态}`
+
+## checkpoint 格式（只追加，禁删改）
+
+- [YYYY-MM-DD HH:MM:SS] {阶段}.{step}: {完成事项}
+  - next_action: {下一步具体描述}
+  - state: {k=v;k=v 续跑需要的中间变量}
+  - assertions: {验证条件，如 file=/path/x.json,size&gt;0; row_count=1847}
+
+## INDEX.md 模板（首次创建用）
+
+# Agent Task Index
+
+| Task ID | 概要 | 开始时间 | 结束时间 | 状态 | 重试次数 | 优先级 | Agent | 产出链接 | Task 文件 |
+|---|---|---|---|---|---|---|---|---|---|
+
+---
+
+# 判断规则
+
+## 什么时候停下
+
+- 前置条件失效 → 不猜，checkpoint 记录原因，状态置 `等待人工决策`
+- 重试超限 → 写 FAILURE.md，禁止盲跑
+- 约束标注"可降级: 否" → 不能自作主张 fallback
+
+## 幂等心智模型
+
+做之前问自己：这步如果已执行一半，我怎么确认完整性？
+
+| 动作类型 | 怎么验证 | 不确定时 |
+|---|---|---|
+| 文件备份 | ls 大小 &gt; 0 | 删半成品重做 |
+| SQL 批量更新 | SELECT COUNT WHERE 期望条件 | 用备份 restore |
+| 远程 API 提交 | 用 task_id 查服务端 | 绝不盲提交 |
+| 可重入生成 | hash/大小检查 | 删除重做 |
+| 不可重入生成 | 直接复用 | 不重做 |
+
+## 通知策略
+
+- 默认沉默
+- 全绿 → 写一行到 `~/agent-inbox.md`
+- escalate → 钉钉 @owner + FAILURE.md 链接
+- 需人决策 → 钉钉发 A/B/C 选项
+
+---
+
+# 任务本体
+
+## 1. 目标（What "Done" Looks Like）
+
+&gt; &lt;一段话描述完成态&gt;
+
+## 2. 上下文与资源
+
+- **代码/文件**: &lt;绝对路径&gt;
+- **数据库/API**: &lt;连接来源&gt;
+- **参考材料**: &lt;链接&gt;
+
+## 3. 执行边界
+
+- **必须做**: &lt;列出&gt;
+- **禁止做**: &lt;列出&gt;
+- **可降级**: 否
+- **本任务幂等规则**: &lt;补充表中未覆盖的动作类型&gt;
+
+## 4. 自验收清单
+
+- [ ] &lt;验收项 1&gt;
+- [ ] &lt;验收项 2&gt;
+
+## 5. 失败兜底
+
+- transient 错误: 重试 3 次，间隔 60s
+- 审核拦截: 改写 prompt 重试 1 次，仍拦截则 escalate
+- 自验收不过: 自我修正 2 轮，仍不过则停下
+- 超限: 写 FAILURE.md
+
+## 6. 产出
+
+- **目录**: `&lt;路径&gt;/{task_id}/`
+- **必产**: result.* / manifest.json / verify_report.md
+
+## 7. 自评估（执行完填写）
+
+- 完成度: /100
+- 置信度: high|medium|low
+- 已知风险:
+- 建议下一步:
+
+---
+
+## 执行进度日志
+
+&gt; 只追加，禁删改。监控按 `- [时间戳]` 行解析。
+
+&lt;!-- CHECKPOINT_START --&gt;
+&lt;!-- CHECKPOINT_END --&gt;</pre>
+
+<h4>几个关键设计点</h4>
+<p><b>frontmatter 里的 <code>agent</code> 和 <code>llm</code> 不要提前填</b>。这两个字段是执行时才写入的。如果你提前填了"AoneCopilot"，结果实际跑的是 QoderWork，续跑时就会混乱。让执行者自己声明身份，比预设更可靠。</p>
+<p><b>阶段 A/B/C 的分离不是为了仪式感</b>。A 是归档，确保任务文件落盘、索引更新；B 是执行，每个原子动作都有 checkpoint；C 是终态回写，确保索引和 frontmatter 一致。三个阶段各自幂等，任何一个阶段中断都能安全续跑。</p>
+<p><b>checkpoint 的 <code>assertions</code> 字段是续跑的命脉</b>。没有它，续跑就只能靠"相信上一步做完了"。有了它，续跑可以先验证再决定是跳过还是重做。比如 <code>file=/path/x.json,size&gt;0</code> 这种断言，一条 shell 命令就能验证，成本极低但收益巨大。</p>
+<p><b>"可降级: 否" 是一条硬约束</b>。有些任务不允许 fallback，比如涉及生产数据的迁移。标注了这个，Agent 就不能自作主张地换个方案凑合。宁可停下来等人决策，也不能悄悄降级埋雷。</p>
+
+<hr>
+
+<h2>心态转变：从操作员到调度员</h2>
+<p>这套框架真正要改变的不是工具链，是你的工作模式。</p>
+<p>以前你是操作员：亲手写每一行代码，或者亲手指导 AI 写每一行代码。你的注意力带宽就是系统的吞吐量上限。</p>
+<p>现在你是调度员：定义任务、设定边界、验收结果。中间的执行过程交给 Agent，你只在异常时被通知介入。你的注意力带宽不再是瓶颈，因为你可以同时派发多个任务，让它们并行跑。</p>
+<p>这不是偷懒，这是工程化的必然。就像你不会手动编译每个模块一样，你也不应该手动驱动每个 AI 任务。编译有 Makefile，AI 任务有 AgentTask。本质都是把重复的、可结构化的操作抽象成声明式描述，让机器自己去执行。</p>
+<p>说个具体的数字感受：我现在一天大概能让 AI 干五六个小时的活，剩下的时间还是在等反馈、做决策、处理异常。但理论上，如果任务拆得足够细、边界定义得足够清晰、checkpoint 续跑机制足够可靠，一个人每天驱动 AI 干几十个小时的活是完全可能的。瓶颈不在 AI 的速度，在你投入在"指挥"上的时间。AgentTask 做的就是把这个指挥成本压到最低——你把意图写成一次性的任务文件，剩下的时间 AI 自己在跑，你只收结果和处理异常。</p>
+<p>当然，这套框架不是银弹。它解决的是"执行过程的可观测性和可恢复性"，不解决"任务本身该不该做"的问题。你仍然需要判断哪些任务值得交给 AI、哪些必须自己做。框架只是让你在做对的事情时，效率更高、心智负担更低。</p>
+<p>最后一个实操建议：<b>先从一个小任务试起</b>。别一上来就搞跨仓库重构这种大活。先用 AgentTask 跑一个"给某个函数补单元测试"之类的任务，走完 A→B→C 全流程，体会一下 checkpoint 续跑的感觉。顺手了再逐步加大任务粒度。</p>
+<p>杠杆是用出来的，不是看出来的。</p>
+
+<hr>
+
+<h2>工具无关：监控所有 AI Agent</h2>
+<p>这套框架不绑定任何特定的 AI Coding 工具。模板里的 <code>agent</code> 字段是执行时才填写的，意味着同一个任务文件可以被 QoderWork、Claude Code、Cursor、Aone Copilot 甚至你自己写的脚本接管执行。</p>
+<p>这不是偶然的设计，而是刻意为之。原因很简单：<b>AI Agent 的工具链还在快速迭代，今天好用的工具明天可能被替代</b>。如果任务协议和某个具体工具深度耦合，换工具就等于重写整个任务体系。这个成本没人愿意付。</p>
+<p>AgentTask 把"任务是什么"和"谁来执行"彻底解耦了。任务文件只描述目标、边界、验收标准和进度存档，不关心执行者是谁。监控模块也只认 Markdown 文件和 checkpoint 格式，不关心这些文件是哪个 Agent 写的。</p>
+<p>实际使用中，你可能同时跑着多个 Agent：一个用 Copilot 做代码重构，一个用 Claude Code 写文档，一个用自定义脚本跑数据清洗。它们各自往同一个 <code>~/agentTask/</code> 目录写任务文件，监控模块统一扫描、统一通知、统一入日报。对你来说，这是一个统一的 Agent 工作台，而不是三个互不相通的工具窗口。</p>
+<p>这种工具无关性还带来一个额外好处：<b>你可以随时切换执行者而不丢失进度</b>。比如一个任务用 Copilot 跑到一半发现它搞不定，你可以把状态标记为"等待人工决策"，手动介入后改派给 Claude Code 续跑。checkpoint 里的 <code>next_action</code> 和 <code>state</code> 是纯文本描述，任何能读懂中文的 Agent 都能接手。</p>
+<p>本质上，AgentTask 定义的是一个<b>开放的 Agent 协作协议</b>。它不规定 Agent 怎么思考、用什么模型、调什么 API，只规定 Agent 怎么汇报进度、怎么声明状态、怎么留下可续跑的断点。只要遵守这个协议，任何 Agent 都能被纳入同一套监控和管理体系。</p>
+
+<p class="footer">AgentTask Framework · 2026</p>
+
+</div>
+</body>
+</html>

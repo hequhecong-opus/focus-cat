@@ -48,8 +48,8 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
     return getRecentReports(limit);
   });
 
-  ipcMain.handle('report:generate-now', async () => {
-    await reportScheduler.generateTodayReport();
+  ipcMain.handle('report:generate-now', async (_event, date?: string) => {
+    await reportScheduler.generateTodayReport(date);
     return true;
   });
 
@@ -98,6 +98,11 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
   // AgentTask 完整分析（含 LLM 归类 + 统计）
   ipcMain.handle('agent-task:analysis', async () => {
     return collector.getTaskMonitor().getTaskAnalysis();
+  });
+
+  // AgentTask 天级别分析（每日产能饱和度）
+  ipcMain.handle('agent-task:daily-analysis', async (_event, days?: number) => {
+    return collector.getTaskMonitor().getDailyTaskAnalysis(days);
   });
 }
 

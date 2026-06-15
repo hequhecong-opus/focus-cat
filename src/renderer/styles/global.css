@@ -444,3 +444,115 @@ input:checked + .toggle-slider:before { transform: translateX(20px); }
 .at-checkpoint-time { font-size: 12px; color: #999; margin-bottom: 4px; }
 .at-checkpoint-desc { color: #444; margin-bottom: 4px; }
 .at-checkpoint-next { color: #1565c0; font-size: 12px; }
+
+/* ========================================
+   17b. AgentTask Tab 切换 + 每日产能饱和度
+   ======================================== */
+.at-tabs {
+  display: flex; gap: 4px; margin-bottom: 20px;
+  border-bottom: 1px solid #ebebeb;
+}
+.at-tab {
+  padding: 10px 18px; border: none; background: transparent; cursor: pointer;
+  font-size: 14px; color: #888; font-weight: 500;
+  border-bottom: 2px solid transparent; transition: all 0.15s;
+  margin-bottom: -1px;
+}
+.at-tab:hover { color: #333; }
+.at-tab-active { color: #2e7d32; border-bottom-color: #4caf50; }
+
+/* 每日产能-总览统计卡 */
+.at-daily-overview {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px;
+}
+.at-daily-stat {
+  padding: 14px 16px; background: #fafafa; border-radius: 12px;
+  display: flex; flex-direction: column; align-items: center;
+}
+.at-daily-stat-value { font-size: 22px; font-weight: 700; }
+.at-daily-stat-label { font-size: 12px; color: #999; margin-top: 4px; }
+
+/* 饱和度条形图行 */
+.at-daily-legend { display: flex; gap: 12px; font-size: 12px; color: #888; }
+.at-daily-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.at-daily-legend-block {
+  display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+}
+
+.at-daily-list { display: flex; flex-direction: column; gap: 12px; }
+.at-daily-row {
+  background: #fafafa; border-radius: 12px; transition: background 0.15s;
+}
+.at-daily-row:hover { background: #f5f5f5; }
+.at-daily-row-expanded { background: #f5f5f5; }
+
+.at-daily-row-main {
+  display: flex; align-items: center; gap: 16px; padding: 14px 18px; cursor: pointer;
+}
+.at-daily-date {
+  width: 56px; flex-shrink: 0; text-align: center;
+}
+.at-daily-date-md { font-size: 16px; font-weight: 600; color: #333; }
+.at-daily-date-yr { font-size: 11px; color: #aaa; }
+
+.at-daily-bar-wrap { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.at-daily-bar {
+  position: relative; width: 100%; height: 18px; background: #f0f0f0;
+  border-radius: 9px; overflow: hidden; display: flex;
+}
+/* 三段：基础(达饱和线前) / 溢出(超出8h) / 空(未达饱和线) */
+.at-bar-base { background: linear-gradient(90deg, #4caf50, #66bb6a); height: 100%; }
+.at-bar-overflow {
+  background: linear-gradient(90deg, #ffb300, #ffd54f);
+  height: 100%; box-shadow: inset 0 0 6px rgba(255, 152, 0, 0.4);
+}
+.at-bar-empty { background: transparent; height: 100%; }
+/* 8h 饱和线竖条 */
+.at-bar-satline {
+  position: absolute; top: -2px; bottom: -2px; width: 2px;
+  background: rgba(60, 60, 60, 0.55); pointer-events: none;
+}
+.at-bar-satline-label {
+  position: absolute; top: -16px; left: 50%; transform: translateX(-50%);
+  font-size: 10px; color: #666; white-space: nowrap;
+}
+
+.at-daily-meta { display: flex; gap: 14px; font-size: 12px; align-items: center; }
+.at-daily-total { font-weight: 600; color: #333; font-size: 13px; }
+.at-daily-diff-saturated { color: #ef6c00; font-weight: 500; }
+.at-daily-diff-short { color: #999; }
+.at-daily-tasks { color: #aaa; margin-left: auto; }
+
+.at-daily-toggle { color: #aaa; font-size: 14px; width: 16px; }
+
+/* 展开详情 */
+.at-daily-detail {
+  padding: 8px 18px 18px; border-top: 1px solid #eee;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.at-daily-group { display: flex; flex-direction: column; gap: 6px; }
+.at-daily-group-title {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13px; color: #555; font-weight: 500;
+  padding-top: 8px;
+}
+.at-daily-group-emoji { font-size: 16px; }
+.at-daily-group-name { color: #333; }
+.at-daily-group-sum { color: #999; font-size: 12px; margin-left: auto; }
+
+.at-daily-task-list { display: flex; flex-direction: column; gap: 4px; padding-left: 24px; }
+.at-daily-task-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 0; font-size: 13px; color: #444;
+}
+.at-daily-task-summary { flex: 1; }
+.at-daily-task-minutes { color: #555; font-weight: 500; min-width: 48px; text-align: right; }
+.at-daily-task-cross {
+  font-size: 10px; padding: 1px 6px; background: #e0f2f1; color: #00695c;
+  border-radius: 4px; cursor: help;
+}
+
+.at-daily-detail-footer {
+  font-size: 13px; color: #555; padding-top: 8px;
+  border-top: 1px dashed #e0e0e0; margin-top: 4px;
+}

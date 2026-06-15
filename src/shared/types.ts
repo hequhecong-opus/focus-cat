@@ -285,6 +285,67 @@ export interface TaskClassification {
   projectEmoji: string;
 }
 
+// ===== 天级别（每日产能饱和度） =====
+
+/** 每日饱和线（分钟）：8 小时 */
+export const DAILY_SATURATION_MINUTES = 480;
+
+/** 单个任务在某天的时长贡献（跨日任务拆分后的切片） */
+export interface DailyTaskContribution {
+  taskId: string;
+  summary: string;
+  /** 归属项目（来自 LLM 归类） */
+  projectName: string;
+  /** 项目 emoji */
+  projectEmoji: string;
+  /** 该任务在此天贡献的分钟数 */
+  minutesOnThisDay: number;
+  /** 任务最终状态 */
+  status: string;
+  /** 执行 Agent */
+  agent: string;
+  /** 该任务的整体时长（不含拆分） */
+  totalDurationMinutes: number;
+  /** 任务整体起止（用于排序/展示） */
+  startTime: string;
+  endTime: string;
+}
+
+/** 某一天的 AgentTask 运行汇总 */
+export interface DailyTaskSummary {
+  /** YYYY-MM-DD */
+  date: string;
+  /** 当天所有任务运行总时长（含跨日拆分） */
+  totalMinutes: number;
+  /** 当天涉及的任务数 */
+  taskCount: number;
+  /** 当天完成的任务数（运行成功+部分成功，按结束日期归属） */
+  completedCount: number;
+  /** 当天失败的任务数 */
+  failedCount: number;
+  /** 当天仍在运行的任务数 */
+  inProgressCount: number;
+  /** totalMinutes / 480，0~N，可 > 1 表示超出饱和线 */
+  saturationRatio: number;
+  /** 当天各任务的时长明细 */
+  taskContributions: DailyTaskContribution[];
+}
+
+/** 天级别分析结果 */
+export interface DailyTaskAnalysis {
+  /** 日期范围内的每日汇总，按日期倒序 */
+  dailySummaries: DailyTaskSummary[];
+  /** 整体统计 */
+  overallStats: {
+    totalDays: number;
+    totalWorkMinutes: number;
+    avgDailyMinutes: number;
+    /** 达到 8h 饱和线的天数 */
+    saturatedDays: number;
+    longestDayMinutes: number;
+  };
+}
+
 /** 日报 - 工作流水线条目 */
 export interface WorkTimelineEntry {
   timeRange: string;

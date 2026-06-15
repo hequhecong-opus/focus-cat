@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 日报
   getReport: (date: string) => ipcRenderer.invoke('report:get', date),
   getRecentReports: (limit?: number) => ipcRenderer.invoke('report:recent', limit),
-  generateReportNow: () => ipcRenderer.invoke('report:generate-now'),
+  generateReportNow: (date?: string) => ipcRenderer.invoke('report:generate-now', date),
 
   // 心流状态
   getFlowState: () => ipcRenderer.invoke('flow:state'),
@@ -39,6 +39,9 @@ contextBridge.exposeInMainWorld('focusCatApi', {
 
   // AgentTask 完整分析（含 LLM 归类 + 统计）
   getAgentTaskAnalysis: () => ipcRenderer.invoke('agent-task:analysis'),
+
+  // AgentTask 天级别分析（每日产能饱和度）
+  getAgentTaskDailyAnalysis: (days?: number) => ipcRenderer.invoke('agent-task:daily-analysis', days),
 
   // 导航事件监听
   onNavigate: (callback: (page: string) => void) => {

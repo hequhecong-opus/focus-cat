@@ -4,6 +4,8 @@ import { app } from 'electron';
 import {
   AgentTaskEntry, AgentTaskCheckpoint, AgentTaskAnomaly, AgentTaskSummary,
   AgentTaskAnalysis, AgentTaskDetail, ProjectTaskGroup, TaskClassification,
+  DailyTaskSummary, DailyTaskContribution, DailyTaskAnalysis,
+  DAILY_SATURATION_MINUTES,
 } from '../shared/types';
 import { classifyAgentTasks } from './ai-service';
 
@@ -400,5 +402,177 @@ export class AgentTaskMonitor {
     if (!timeStr || !timeStr.trim()) return 0;
     const date = new Date(timeStr.replace(' ', 'T'));
     return isNaN(date.getTime()) ? 0 : date.getTime();
+  }
+
+  // ===== 天级别（每日产能饱和度） =====
+
+  /**
+   * 获取天级别分析（含跨日拆分）
+   * @param days 取最近 N 天，默认 14
+   */
+  async getDailyTaskAnalysis(days: number = 14): Promise<DailyTaskAnalysis> {
+    const tasks = this.scanTasks();
+
+    // 复用主分析的 LLM 归类（带缓存），保证项目名/emoji 一致
+    const currentTaskIds = tasks.map(t => t.taskId).sort().join(',');
+    let classifications = this.classificationCache;
+    if (currentTaskIds !== this.lastClassifiedTaskIds || classifications.length === 0) {
+      classifications = await classifyAgentTasks(tasks.map(t => t.summary));
+      this.classificationCache = classifications;
+      this.lastClassifiedTaskIds = currentTaskIds;
+    }
+
+    // 任务 → 各天切片（每个切片自带 date）
+    const allSlices: Array<{ date: string; contribution: DailyTaskContribution }> = [];
+    for (const task of tasks) {
+      allSlices.push(...this.splitTaskDurationByDay(task, classifications));
+    }
+
+    // 按天聚合
+    const dailySummaries = this.aggregateDailySummaries(allSlices, days);
+
+    // 整体统计
+    const totalWorkMinutes = dailySummaries.reduce((s, d) => s + d.totalMinutes, 0);
+    const saturatedDays = dailySummaries.filter(d => d.totalMinutes >= DAILY_SATURATION_MINUTES).length;
+    const longestDayMinutes = dailySummaries.length > 0
+      ? Math.max(...dailySummaries.map(d => d.totalMinutes))
+      : 0;
+    const avgDailyMinutes = dailySummaries.length > 0
+      ? Math.round(totalWorkMinutes / dailySummaries.length)
+      : 0;
+
+    return {
+      dailySummaries,
+      overallStats: {
+        totalDays: dailySummaries.length,
+        totalWorkMinutes,
+        avgDailyMinutes,
+        saturatedDays,
+        longestDayMinutes,
+      },
+    };
+  }
+
+  /**
+   * 计算某任务在各天的时长贡献（跨日按当日 00:00 切片）
+   * - 单日任务：返回单条切片
+   * - 跨日任务：每日 [max(start,dayStart), min(end,dayEnd)] 计算
+   * - 运作中/重试中：endTime 取当前时间
+   */
+  private splitTaskDurationByDay(
+    task: AgentTaskEntry,
+    classifications: TaskClassification[],
+  ): Array<{ date: string; contribution: DailyTaskContribution }> {
+    const startMs = this.parseTimeToMs(task.startTime);
+    if (startMs <= 0) return [];
+
+    const isInProgress = task.status === '运作中' || task.status === '重试中';
+    const endMs = isInProgress
+      ? Date.now()
+      : (this.parseTimeToMs(task.endTime) || Date.now());
+
+    if (endMs <= startMs) return [];
+
+    const totalDurationMinutes = Math.round((endMs - startMs) / 60000);
+    const classification = classifications.find(c => c.taskSummary === task.summary);
+    const projectName = classification?.projectName || '未分类';
+    const projectEmoji = classification?.projectEmoji || '📦';
+
+    const slices: Array<{ date: string; contribution: DailyTaskContribution }> = [];
+    const cursor = new Date(startMs);
+    cursor.setHours(0, 0, 0, 0);
+
+    while (cursor.getTime() <= endMs) {
+      const dayStart = cursor.getTime();
+      const dayEnd = dayStart + 24 * 60 * 60 * 1000 - 1;
+      const overlapStart = Math.max(startMs, dayStart);
+      const overlapEnd = Math.min(endMs, dayEnd);
+      if (overlapEnd > overlapStart) {
+        const minutesOnThisDay = Math.round((overlapEnd - overlapStart) / 60000);
+        if (minutesOnThisDay > 0) {
+          slices.push({
+            date: this.dateKey(dayStart),
+            contribution: {
+              taskId: task.taskId,
+              summary: task.summary,
+              projectName,
+              projectEmoji,
+              minutesOnThisDay,
+              status: task.status,
+              agent: task.agent,
+              totalDurationMinutes,
+              startTime: task.startTime,
+              endTime: task.endTime,
+            },
+          });
+        }
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+
+    return slices;
+  }
+
+  /**
+   * 按天聚合切片，输出按日期倒序的每日汇总
+   */
+  private aggregateDailySummaries(
+    slices: Array<{ date: string; contribution: DailyTaskContribution }>,
+    days: number,
+  ): DailyTaskSummary[] {
+    const byDate = new Map<string, DailyTaskContribution[]>();
+    for (const { date, contribution } of slices) {
+      if (!byDate.has(date)) byDate.set(date, []);
+      byDate.get(date)!.push(contribution);
+    }
+
+    const sortedDates = Array.from(byDate.keys()).sort((a, b) => b.localeCompare(a)).slice(0, days);
+
+    return sortedDates.map(date => {
+      const contributions = byDate.get(date)!
+        .sort((a, b) => b.minutesOnThisDay - a.minutesOnThisDay);
+      const totalMinutes = contributions.reduce((s, c) => s + c.minutesOnThisDay, 0);
+
+      // 任务计数（同一任务在同一天去重）
+      const uniqueTaskIds = new Set(contributions.map(c => c.taskId));
+      const taskCount = uniqueTaskIds.size;
+
+      // 完成/失败/进行中计数：完成与失败按"结束日期"归属当天，避免跨日重复计入
+      let completedCount = 0;
+      let failedCount = 0;
+      let inProgressCount = 0;
+      const seen = new Set<string>();
+      for (const c of contributions) {
+        if (seen.has(c.taskId)) continue;
+        seen.add(c.taskId);
+        if (c.status === '运行成功' || c.status === '部分成功') {
+          if (c.endTime && c.endTime.startsWith(date)) completedCount++;
+        } else if (c.status === '多次重试失败') {
+          if (c.endTime && c.endTime.startsWith(date)) failedCount++;
+        } else if (c.status === '运作中' || c.status === '重试中') {
+          inProgressCount++;
+        }
+      }
+
+      return {
+        date,
+        totalMinutes,
+        taskCount,
+        completedCount,
+        failedCount,
+        inProgressCount,
+        saturationRatio: totalMinutes / DAILY_SATURATION_MINUTES,
+        taskContributions: contributions,
+      };
+    });
+  }
+
+  /** 毫秒时间戳 → 本地时区 "YYYY-MM-DD" */
+  private dateKey(ms: number): string {
+    const d = new Date(ms);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   }
 }

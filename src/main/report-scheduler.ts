@@ -40,15 +40,15 @@ export class ReportScheduler {
     }
   }
 
-  /** 手动触发生成今日日报 */
-  async generateTodayReport(): Promise<void> {
-    const today = new Date();
-    const dateStr = formatDateStr(today);
+  /** 手动触发生成日报，默认今天，可指定日期（YYYY-MM-DD） */
+  async generateTodayReport(dateStr?: string): Promise<void> {
+    const target = dateStr ? parseDateStr(dateStr) : new Date();
+    const formattedDate = dateStr || formatDateStr(target);
 
-    const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    const startOfDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
     const endOfDay = startOfDay + 24 * 60 * 60 * 1000;
 
-    await this.generateReportForRange(dateStr, startOfDay, endOfDay);
+    await this.generateReportForRange(formattedDate, startOfDay, endOfDay);
   }
 
   private async generateReportForRange(dateStr: string, startTs: number, endTs: number): Promise<void> {
@@ -378,4 +378,9 @@ function formatDateStr(date: Date): string {
   const month = (date.getMonth() + 1).toString().padStart(2, '0');
   const day = date.getDate().toString().padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function parseDateStr(dateStr: string): Date {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  return new Date(year, month - 1, day);
 }

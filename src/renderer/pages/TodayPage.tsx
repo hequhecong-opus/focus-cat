@@ -1,12 +1,21 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { DailyReport } from '../../shared/types';
 
+function todayDateStr(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = (now.getMonth() + 1).toString().padStart(2, '0');
+  const day = now.getDate().toString().padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function TodayPage() {
   const [stats, setStats] = useState({ eventCount: 0, insightCount: 0, focusMinutes: 0, topActivity: null as string | null });
   const [report, setReport] = useState<DailyReport | null>(null);
   const [heatmapData, setHeatmapData] = useState<Array<{ date: string; hour: number; count: number }>>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(todayDateStr());
 
   const loadData = useCallback(async () => {
     try {
@@ -30,7 +39,8 @@ export function TodayPage() {
   const handleGenerate = async () => {
     setGenerating(true);
     try {
-      await window.focusCatApi.generateReportNow();
+      const dateParam = selectedDate !== todayDateStr() ? selectedDate : undefined;
+      await window.focusCatApi.generateReportNow(dateParam);
       const rpts = await window.focusCatApi.getRecentReports(1);
       if (rpts.length > 0) setReport(rpts[0]);
     } finally { setGenerating(false); }
@@ -52,9 +62,17 @@ export function TodayPage() {
       <div className="today-overview">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3>工作概览</h3>
-          <button className="btn-small" onClick={handleGenerate} disabled={generating}>
-            {generating ? '生成中...' : '生成日报'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              style={{ fontSize: 13, padding: '2px 6px', borderRadius: 4, border: '1px solid #ddd' }}
+            />
+            <button className="btn-small" onClick={handleGenerate} disabled={generating}>
+              {generating ? '生成中...' : '生成日报'}
+            </button>
+          </div>
         </div>
         <p className="today-overview-text">{report ? report.narrative : '数据收集中，稍后自动生成工作概览'}</p>
         <div className="stats-row" style={{ marginTop: 16 }}>

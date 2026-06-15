@@ -19,17 +19,29 @@ const RETENTION_DAYS = 2;
  */
 /** 历史分析记录保留条数 */
 const INSIGHT_HISTORY_SIZE = 30;
+/** VLM 并发上限（避免触发 DashScope 账号级 QPS） */
+const MAX_VLM_CONCURRENCY = 3;
+/** 待分析队列最大长度，超限丢弃最旧 */
+const MAX_QUEUE_LENGTH = 10;
+
+interface PendingAnalysisItem {
+  compressedPath: string;
+  timestamp: number;
+}
 
 export class ScreenshotService extends EventEmitter {
-  private isAnalyzing: boolean = false;
   private enabled: boolean = true;
   private consecutiveErrorScreenshots: number = 0;
   private consecutiveEntertainmentScreenshots: number = 0;
   private latestInsight: ScreenshotInsight | null = null;
   /** 最近 N 次截屏分析结果，用于给 VLM 提供上下文 */
   private recentInsights: ScreenshotInsight[] = [];
-  /** 待分析队列：压缩后的图片路径 + 时间戳（最多保留 1 张，新的覆盖旧的） */
-  private pendingAnalysis: { compressedPath: string; timestamp: number } | null = null;
+  /** 待分析 FIFO 队列（压缩后图片路径 + 时间戳） */
+  private analysisQueue: PendingAnalysisItem[] = [];
+  /** 正在执行的 VLM 调用数（用于限流） */
+  private inFlightCount: number = 0;
+  /** in-order release barrier chain：每个分析等待前序 release 完成后才 emit */
+  private prevReleasePromise: Promise<void> = Promise.resolve();
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -95,60 +107,83 @@ export class ScreenshotService extends EventEmitter {
       return;
     }
 
-    // 阶段 2：异步 VLM 分析（不阻塞下一次截屏）
-    if (this.isAnalyzing) {
-      // 分析正忙 → 用最新截屏替换待分析队列（只保留最新一张）
-      if (this.pendingAnalysis) {
-        this.deleteFile(this.pendingAnalysis.compressedPath);
-      }
-      this.pendingAnalysis = { compressedPath, timestamp: payload.timestamp };
-      console.log('[ScreenshotService] Queued for analysis (VLM busy)');
-      return;
-    }
-
-    await this.analyzeScreenshot(compressedPath);
+    // 阶段 2：入队，由 tryDispatch 调度有界并发的 VLM 分析
+    this.enqueueForAnalysis({ compressedPath, timestamp: payload.timestamp });
+    this.tryDispatch();
   }
 
-  /** 执行 VLM 分析并处理队列中的下一张 */
-  private async analyzeScreenshot(compressedPath: string): Promise<void> {
+  /** 入队，超出 MAX_QUEUE_LENGTH 时丢弃最旧那张（不是丢最新） */
+  private enqueueForAnalysis(item: PendingAnalysisItem): void {
+    this.analysisQueue.push(item);
+    while (this.analysisQueue.length > MAX_QUEUE_LENGTH) {
+      const dropped = this.analysisQueue.shift()!;
+      this.deleteFile(dropped.compressedPath);
+      console.warn(
+        `[ScreenshotService] Queue full (>${MAX_QUEUE_LENGTH}), dropped oldest ts=${dropped.timestamp}`
+      );
+    }
+  }
+
+  /** 在并发额度内尽量启动新分析；fire-and-forget，结果通过 in-order release 串行 emit */
+  private tryDispatch(): void {
+    while (this.inFlightCount < MAX_VLM_CONCURRENCY && this.analysisQueue.length > 0) {
+      const next = this.analysisQueue.shift()!;
+      this.inFlightCount++;
+      this.analyzeScreenshot(next).catch(err => {
+        console.error('[ScreenshotService] analyzeScreenshot dispatch error:', err);
+      });
+    }
+  }
+
+  /** 执行 VLM 分析，结果按 timestamp 入队顺序 in-order release（emit / 写库 / 更新 counter） */
+  private async analyzeScreenshot(item: PendingAnalysisItem): Promise<void> {
+    const { compressedPath, timestamp } = item;
+    // 抢占 release 槽位：当前的 prevReleasePromise 是我的前序，新建 myRelease 让后续等我
+    const myPrev = this.prevReleasePromise;
+    let releaseSelf!: () => void;
+    this.prevReleasePromise = new Promise<void>(resolve => { releaseSelf = resolve; });
+
     const apiKey = await getApiKey();
     if (!apiKey) {
       this.deleteFile(compressedPath);
+      releaseSelf();
+      this.inFlightCount--;
+      this.tryDispatch();
       return;
     }
 
-    this.isAnalyzing = true;
-    console.log('[ScreenshotService] Analyzing:', compressedPath);
+    console.log(`[ScreenshotService] Analyzing: ${compressedPath} ts=${timestamp} inFlight=${this.inFlightCount}`);
 
+    let insight: ScreenshotInsight | null = null;
     try {
       const imageBuffer = fs.readFileSync(compressedPath);
       const base64Image = imageBuffer.toString('base64');
-
-      const insight = await this.analyzeWithVlm(apiKey, base64Image);
-
-      insertScreenshotInsight(insight);
-      this.latestInsight = insight;
-      this.recentInsights.push(insight);
-      if (this.recentInsights.length > INSIGHT_HISTORY_SIZE) {
-        this.recentInsights.shift();
-      }
-
-      this.updateConsecutiveCounters(insight);
-      this.emit('insight', insight);
-      this.cleanupOldScreenshots();
-
-      console.log(`[ScreenshotService] ${insight.primaryActivity}: ${insight.activityDetail}`);
+      insight = await this.analyzeWithVlm(apiKey, base64Image);
     } catch (error) {
       console.error('[ScreenshotService] VLM error:', error);
-    } finally {
-      this.isAnalyzing = false;
+    }
 
-      // 处理队列中等待的截屏
-      if (this.pendingAnalysis) {
-        const pending = this.pendingAnalysis;
-        this.pendingAnalysis = null;
-        this.analyzeScreenshot(pending.compressedPath);
+    // 等待前序 release 完成，保证 emit 顺序与入队顺序一致
+    await myPrev;
+
+    // ↓↓↓ release 段：同步执行，无 await，单点 reduce 保证 counter 原子性
+    try {
+      if (insight) {
+        insertScreenshotInsight(insight);
+        this.latestInsight = insight;
+        this.recentInsights.push(insight);
+        if (this.recentInsights.length > INSIGHT_HISTORY_SIZE) {
+          this.recentInsights.shift();
+        }
+        this.updateConsecutiveCounters(insight);
+        this.emit('insight', insight);
+        console.log(`[ScreenshotService] ${insight.primaryActivity}: ${insight.activityDetail}`);
       }
+      this.cleanupOldScreenshots();
+    } finally {
+      releaseSelf();
+      this.inFlightCount--;
+      this.tryDispatch();
     }
   }
 

@@ -1,6 +1,9 @@
 import OpenAI from 'openai';
 import * as keytar from 'keytar';
-import { DailyReport, WorkModeStats, FlowEvalContext, FlowEvalResult } from '../shared/types';
+import {
+  DailyReport, WorkModeStats, FlowEvalContext, FlowEvalResult,
+  PeriodPreAnalysis, ScreenshotInsight, DimensionScore,
+} from '../shared/types';
 
 const KEYCHAIN_SERVICE = 'focus-cat';
 const KEYCHAIN_ACCOUNT = 'qwen-api-key';
@@ -84,194 +87,436 @@ interface DayAnalysisInput {
     waitingDecision: number;
     tasks: Array<{ taskId: string; summary: string; status: string; startTime: string; endTime: string }>;
   };
+  /** 语义打断分析（D2 注意力健康，替代裸 App 切换次数） */
+  semanticInterruption?: {
+    semanticInterruptions: number;
+    avgRecoveryMinutes: number;
+    fragmentationIndex: number;
+    normalToolSwitches: number;
+    interruptionDetails: Array<{
+      timestamp: number;
+      fromApp: string;
+      toApp: string;
+      recoveryMinutes: number;
+      reason: string;
+    }>;
+  };
+  /** 沟通协作质量（D5，仅基于截屏结构化字段，不读消息内容） */
+  communicationQuality?: {
+    communicationMinutes: number;
+    communicationEfficiency: number;
+    meetingMinutes: number;
+    meetingProductivity: number;
+    contextSwitchToComm: number;
+    collaborationFocus: number;
+    topChatTargets: Array<{ target: string; minutes: number }>;
+  };
+  /** 结构化历史趋势（已格式化为可直接拼入 Prompt 的字符串） */
+  trendLines?: Array<{ label: string; series: string; todayTrend: '↑' | '↓' | '→' }>;
+  /** Stage 1 时段预分析结果（4 段） */
+  periodAnalyses?: PeriodPreAnalysis[];
+  /** 当天截屏洞察（用于 Stage 1 分时段切片，已切片传入则可省略） */
+  screenshotInsights?: ScreenshotInsight[];
+  /** 当天 0:00 时间戳（用于 Stage 1 切分时段） */
+  dayStartTs?: number;
 }
 
-/** 生成 AI 日报 */
+/** 生成 AI 日报（两阶段：Stage 1 flash 分时段预分析 + Stage 2 plus 全局整合） */
 export async function generateDailyReport(input: DayAnalysisInput): Promise<DailyReport> {
   const apiKey = await getApiKey();
   if (!apiKey) {
     return generateFallbackReport(input);
   }
 
+  // Stage 1: 分时段预分析（如未由调用方提供则就地计算）
+  let periodAnalyses: PeriodPreAnalysis[] | undefined = input.periodAnalyses;
+  if (!periodAnalyses && input.screenshotInsights && input.dayStartTs !== undefined) {
+    const insights = input.screenshotInsights;
+    // 数据不足直接降级为单次分析
+    if (insights.length > 60) {
+      try {
+        periodAnalyses = await runStage1PreAnalysis(apiKey, insights, input.dayStartTs);
+      } catch (e) {
+        console.warn('[AIService] Stage1 pre-analysis failed, falling back to single-stage:', e);
+        periodAnalyses = undefined;
+      }
+    }
+  }
+
   try {
     const client = createClient(apiKey);
-    const prompt = buildDailyReportPrompt(input);
+    const prompt = buildDailyReportPrompt({ ...input, periodAnalyses });
 
     const response = await client.chat.completions.create({
       model: 'qwen3.7-plus',
       messages: [
-        {
-          role: 'system',
-          content: `你是一个工作效率分析助手。根据用户一天的电脑使用数据，分析工作模式、发现效率问题、给出可执行的改进建议。语气简洁专业，用数据说话。请用中文回答。
-
-重要背景：当前已进入 AI Agent 时代，99% 的代码由 AI Agent 生成（用户使用的 AI Coding 工具包括 Qoder、Qoder Work、Aone Copilot 等），人类工程师的核心价值不再是"写代码"本身，而是：
-- 需求理解与拆解能力
-- 架构决策与技术判断
-- 与 AI 协作的 prompt 质量和迭代效率
-- 代码审查与质量把控
-- 跨团队沟通与对齐
-
-用户作息规律：
-- 默认工作到晚上 20:00
-- 12:00-14:00 为午休/午餐时间
-- 18:00-19:00 为晚餐时间
-- 这些时段出现锁屏（loginwindow）或无活动属于正常休息，不应算作低效或分心
-- 其他时段出现长时间锁屏才需要关注
-
-因此你在分析效率时：
-- 不要把"编码时长"等同于"有效产出"，用户在 IDE 中可能是在与 AI Agent 协作（审查代码、调整 prompt、验证结果）
-- 关注用户是否在做高杠杆的事（架构思考、需求对齐、方案评审、AI 协作）vs 低杠杆的事（手动重复操作、无效浏览）
-- 关注注意力碎片化程度、上下文切换成本
-- 关注深度思考时间是否充足
-- 午休和晚餐时段的空闲不计入低效时间`
-        },
-        { role: 'user', content: prompt }
+        { role: 'system', content: DAILY_REPORT_SYSTEM_PROMPT },
+        { role: 'user', content: prompt },
       ],
-      max_tokens: 2000,
+      max_tokens: 2500,
       temperature: 0.7,
       extra_body: { enable_thinking: false },
     } as any);
 
     const content = response.choices[0]?.message?.content || '';
-    return parseAiReportResponse(content, input);
+    const report = parseAiReportResponse(content, input);
+    if (periodAnalyses && periodAnalyses.length > 0) {
+      report.periodAnalyses = periodAnalyses;
+    }
+    return report;
   } catch (error) {
     console.error('[AIService] Failed to generate AI report:', error);
     return generateFallbackReport(input);
   }
 }
 
+/** 5 维度日报系统 Prompt */
+const DAILY_REPORT_SYSTEM_PROMPT = `你是一个工作效率分析助手。根据用户一天的电脑使用数据，从 5 个维度进行系统性、科学性、公允的分析。
+
+5 个评价维度：
+- D1 深度产出：高杠杆时间的占比与质量（深度工作占比、最长心流、Git 产出密度、项目专注度）
+- D2 注意力健康：注意力碎片化程度，用"语义打断"而非"App 切换次数"衡量
+- D3 AI 协作效能：与 AI Agent 的协作质量（任务完成率、等待决策时长、协作时长占比、任务饱和度）
+- D4 工作节奏：作息规律性与劳逸结合（最长连续工作、午休/晚餐合规、工作起止）
+- D5 沟通协作质量：IM/会议的效率与产出关联（沟通效率、会议产出关联率、沟通对象集中度）
+
+重要原则：
+1. 权重自主判断：不要机械地平均分配关注度，根据今天的数据特征，自主决定哪些维度最值得重点分析
+2. 语义打断优先：永远不要用"App 切换总次数"作为诊断依据，只用"语义打断次数"和"碎片指数"
+3. 数据说话：每个诊断必须有具体数值证据和影响量化
+4. 公允评价：既指出问题，也肯定做得好的地方，避免一味批评
+5. 建议可执行：每条建议必须是明天可以立即执行的具体动作，包含原因和预期效果
+6. 隐私边界：沟通协作质量分析仅基于截屏洞察的结构化字段（如 chatContext.topic），禁止揣测消息内容
+
+背景：当前已进入 AI Agent 时代，99% 的代码由 AI Agent 生成。人类工程师的核心价值是需求理解、架构判断、prompt 质量、代码审查、跨团队对齐——而不是写代码本身。
+
+用户作息：默认工作到 20:00；12:00-14:00 午休；18:00-19:00 晚餐。这些时段的锁屏属正常休息，不计入低效。`;
+
+/** Stage 1：调用 flash 模型对 4 个时段并行预分析 */
+async function runStage1PreAnalysis(
+  apiKey: string,
+  insights: ScreenshotInsight[],
+  dayStartTs: number,
+): Promise<PeriodPreAnalysis[]> {
+  // 注意：此处不直接 import report-scheduler 避免循环；切片就地实现
+  const HOUR = 60 * 60 * 1000;
+  const slices: Array<{ label: string; insights: ScreenshotInsight[] }> = [
+    { label: '上午前半 (09:00-11:00)', insights: insights.filter(i => i.timestamp >= dayStartTs + 9 * HOUR && i.timestamp < dayStartTs + 11 * HOUR) },
+    { label: '上午后半 (11:00-13:00)', insights: insights.filter(i => i.timestamp >= dayStartTs + 11 * HOUR && i.timestamp < dayStartTs + 13 * HOUR) },
+    { label: '下午前半 (13:00-15:00)', insights: insights.filter(i => i.timestamp >= dayStartTs + 13 * HOUR && i.timestamp < dayStartTs + 15 * HOUR) },
+    { label: '下午后半 (15:00-17:00)', insights: insights.filter(i => i.timestamp >= dayStartTs + 15 * HOUR && i.timestamp < dayStartTs + 17 * HOUR) },
+  ];
+
+  const results = await Promise.all(slices.map(async s => {
+    if (s.insights.length === 0) {
+      return null;
+    }
+    try {
+      return await generatePeriodPreAnalysis(apiKey, s.label, s.insights);
+    } catch (e) {
+      console.warn(`[AIService] Period ${s.label} flash pre-analysis failed:`, e);
+      return {
+        periodLabel: s.label,
+        periodSummary: '该时段数据不足或调用失败',
+        keyActivities: [],
+        flowQuality: 'medium',
+        interruptionDetail: [],
+        projectFocus: '未知',
+        communicationQuality: 'idle',
+        productivityScore: 5,
+      } as PeriodPreAnalysis;
+    }
+  }));
+  return results.filter((r): r is PeriodPreAnalysis => r !== null);
+}
+
+/** Stage 1 单时段 flash 预分析 */
+export async function generatePeriodPreAnalysis(
+  apiKey: string,
+  periodLabel: string,
+  insights: ScreenshotInsight[],
+): Promise<PeriodPreAnalysis> {
+  const client = createClient(apiKey);
+
+  // 简明喂入：每条截屏 = 一行
+  const insightLines = insights.slice(0, 80).map(ins => {
+    const t = formatTime(ins.timestamp);
+    const project = ins.projectName ? ` [${ins.projectName}]` : '';
+    return `- ${t} | ${ins.primaryActivity}${project} | ${ins.activityDetail}`;
+  }).join('\n');
+
+  const prompt = `请对以下时段（${periodLabel}）的截屏洞察进行预分析，输出严格 JSON。
+
+## 该时段截屏数据（共 ${insights.length} 条）
+${insightLines}
+
+输出 JSON 严格格式：
+{
+  "periodLabel": "${periodLabel}",
+  "periodSummary": "该时段 2-3 句话概括（用户视角，关注做了什么事）",
+  "keyActivities": ["主要活动1", "主要活动2"],
+  "flowQuality": "high | medium | low",
+  "interruptionDetail": [
+    { "from": "IDE", "to": "钉钉", "recoveryMinutes": 8, "reason": "需求讨论" }
+  ],
+  "projectFocus": "主要项目名（如 focus-cat）",
+  "communicationQuality": "focused | scattered | idle",
+  "productivityScore": 7
+}
+
+要求：基于数据说话；productivityScore 1-10；interruptionDetail 仅记录有恢复成本的语义打断。`;
+
+  const response = await client.chat.completions.create({
+    model: 'qwen3.6-flash',
+    messages: [
+      { role: 'system', content: '你是工作时段预分析助手。只输出严格 JSON，不要任何额外文本。' },
+      { role: 'user', content: prompt },
+    ],
+    max_tokens: 600,
+    temperature: 0.4,
+    extra_body: { enable_thinking: false },
+  } as any);
+
+  const content = response.choices[0]?.message?.content || '';
+  return parsePeriodPreAnalysis(content, periodLabel);
+}
+
+function parsePeriodPreAnalysis(content: string, periodLabel: string): PeriodPreAnalysis {
+  try {
+    const cleaned = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    const m = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/) || cleaned.match(/\{[\s\S]*\}/);
+    const jsonStr = m ? (m[1] || m[0]) : cleaned;
+    const parsed = JSON.parse(jsonStr.trim());
+    return {
+      periodLabel: parsed.periodLabel || periodLabel,
+      periodSummary: parsed.periodSummary || '',
+      keyActivities: Array.isArray(parsed.keyActivities) ? parsed.keyActivities : [],
+      flowQuality: ['high', 'medium', 'low'].includes(parsed.flowQuality) ? parsed.flowQuality : 'medium',
+      interruptionDetail: Array.isArray(parsed.interruptionDetail) ? parsed.interruptionDetail : [],
+      projectFocus: parsed.projectFocus || '未知',
+      communicationQuality: ['focused', 'scattered', 'idle'].includes(parsed.communicationQuality)
+        ? parsed.communicationQuality : 'idle',
+      productivityScore: typeof parsed.productivityScore === 'number' ? parsed.productivityScore : 5,
+    };
+  } catch {
+    return {
+      periodLabel,
+      periodSummary: '解析失败，使用占位摘要',
+      keyActivities: [],
+      flowQuality: 'medium',
+      interruptionDetail: [],
+      projectFocus: '未知',
+      communicationQuality: 'idle',
+      productivityScore: 5,
+    };
+  }
+}
+
 function buildDailyReportPrompt(input: DayAnalysisInput): string {
   const topApps = getTopApps(input.windowEvents);
-  const switchCount = input.appSwitchEvents.length;
   const firstEvent = input.windowEvents[0];
   const lastEvent = input.windowEvents[input.windowEvents.length - 1];
   const startTime = firstEvent ? formatTime(firstEvent.timestamp) : '未知';
   const endTime = lastEvent ? formatTime(lastEvent.timestamp) : '未知';
 
-  const modeStatsText = input.modeStats
-    .map(s => `- ${s.label}: ${s.durationMinutes} 分钟`)
-    .join('\n');
+  const deepRatio = input.totalWorkMinutes > 0
+    ? Math.round(input.deepWorkMinutes / input.totalWorkMinutes * 100)
+    : 0;
+  const deepRatioFlag = deepRatio >= 40 ? '✅' : '⚠️';
+  const longestFlowFlag = input.longestFlowMinutes >= 60 ? '✅' : '⚠️';
 
-  let prompt = `请根据以下工作数据，生成工作日报。
+  const semInter = input.semanticInterruption;
+  const commQ = input.communicationQuality;
+  const ats = input.agentTaskSummary;
 
-## 基础数据
-- 日期：${input.date}
-- 工作时间：${startTime} ~ ${endTime}
-- 总工作时长：${input.totalWorkMinutes} 分钟
-- 深度工作时长：${input.deepWorkMinutes} 分钟
-- 最长心流时段：${input.longestFlowMinutes} 分钟
-- 心流被打断次数：${input.flowInterruptions} 次
-- App 切换总次数：${switchCount} 次
+  let prompt = `请根据以下工作数据，生成系统性工作日报。
 
-## 效率模式分布
-${modeStatsText}
+## D1 深度产出分析
+- 深度工作占比：${deepRatio}%（健康线 ≥ 40%）${deepRatioFlag}
+- 最长心流时段：${input.longestFlowMinutes} 分钟（健康线 ≥ 60 分钟）${longestFlowFlag}
+- 总工作时长：${input.totalWorkMinutes} 分钟（${startTime} ~ ${endTime}）
+- 深度工作时长：${input.deepWorkMinutes} 分钟`;
 
-## Top 使用应用
-${topApps.map(a => `- ${a.name}: ${a.minutes} 分钟`).join('\n')}`;
-
-  // 截屏理解：项目时间分布
-  if (input.projectTimeMap && Object.keys(input.projectTimeMap).length > 0) {
-    prompt += `\n\n## 项目时间分布（基于截屏 AI 理解）\n`;
-    prompt += Object.entries(input.projectTimeMap)
-      .sort(([, a], [, b]) => b - a)
-      .map(([project, minutes]) => `- ${project}: ${minutes} 分钟`)
-      .join('\n');
-  }
-
-  // 截屏理解：活动类型分布
-  if (input.activityDistribution && Object.keys(input.activityDistribution).length > 0) {
-    prompt += `\n\n## 活动类型分布（基于截屏 AI 理解）\n`;
-    prompt += Object.entries(input.activityDistribution)
-      .sort(([, a], [, b]) => b - a)
-      .map(([activity, minutes]) => `- ${activity}: ${minutes} 分钟`)
-      .join('\n');
-  }
-
-  // Git 产出
   if (input.gitSummary && input.gitSummary.totalCommits > 0) {
     const git = input.gitSummary;
-    prompt += `\n\n## Git 产出\n`;
-    prompt += `- 提交数：${git.totalCommits} 次\n`;
-    prompt += `- 新增代码：+${git.totalInsertions} 行\n`;
-    prompt += `- 删除代码：-${git.totalDeletions} 行\n`;
-    prompt += `- 活跃项目：${git.projects.join('、')}`;
+    const density = input.deepWorkMinutes > 0
+      ? Number(((git.totalCommits * 20 + git.totalInsertions / 50) / input.deepWorkMinutes).toFixed(2))
+      : 0;
+    prompt += `
+- Git 产出：${git.totalCommits} 次提交，+${git.totalInsertions}/-${git.totalDeletions} 行
+- 产出密度（commit×20+ins/50 / 深度分钟）：${density}
+- 活跃项目：${git.projects.join('、')}`;
   }
 
-  // 浏览行为
-  if (input.browsingSummary) {
+  if (input.projectTimeMap && Object.keys(input.projectTimeMap).length > 0) {
+    const sorted = Object.entries(input.projectTimeMap).sort(([, a], [, b]) => b - a);
+    const total = sorted.reduce((s, [, m]) => s + m, 0);
+    const top1 = sorted[0];
+    const focusPct = total > 0 ? Math.round(top1[1] / total * 100) : 0;
+    prompt += `
+- 项目专注度：Top1 项目 ${top1[0]} 占 ${focusPct}%（基于截屏理解）`;
+    prompt += `
+- 项目时间分布：` + sorted.slice(0, 5).map(([p, m]) => `${p} ${m}min`).join('、');
+  }
+
+  // ===== D2 注意力健康 =====
+  prompt += `\n\n## D2 注意力健康分析`;
+  if (semInter) {
+    const fragFlag = semInter.fragmentationIndex < 0.05 ? '✅' : '⚠️';
+    prompt += `
+- 语义打断：${semInter.semanticInterruptions} 次（从深度工作切到 IM/娱乐后未在短时间内恢复）
+- 平均恢复时长：${semInter.avgRecoveryMinutes} 分钟
+- 注意力碎片指数：${semInter.fragmentationIndex.toFixed(3)}（${semInter.semanticInterruptions}×${semInter.avgRecoveryMinutes}min/${input.totalWorkMinutes}min，健康线 < 0.05）${fragFlag}
+- 正常工具联动：约 ${semInter.normalToolSwitches} 次（IDE ↔ 浏览器 ↔ Terminal，不算打断）`;
+    if (semInter.interruptionDetails.length > 0) {
+      prompt += `\n- 打断明细（最多展示 5 条）：`;
+      for (const d of semInter.interruptionDetails.slice(0, 5)) {
+        prompt += `\n  - ${formatTime(d.timestamp)} ${d.fromApp}→${d.toApp}，恢复 ${d.recoveryMinutes}min，原因：${d.reason}`;
+      }
+    }
+  } else {
+    prompt += `
+- 注意力健康：数据不足`;
+  }
+
+  // ===== D3 AI 协作效能 =====
+  prompt += `\n\n## D3 AI 协作效能分析`;
+  if (ats && ats.totalTasks > 0) {
+    const completionRate = (ats.completedToday + ats.failedToday) > 0
+      ? Math.round(ats.completedToday / (ats.completedToday + ats.failedToday) * 100)
+      : 0;
+    const saturation = Number((ats.totalTasks / 8).toFixed(2));
+    prompt += `
+- 今日 Agent 任务：${ats.totalTasks} 个，完成 ${ats.completedToday} 个，失败 ${ats.failedToday} 个，完成率 ${completionRate}%
+- 进行中：${ats.inProgress} | 等待人工决策：${ats.waitingDecision}
+- 任务饱和度：${saturation}（totalTasks/8）`;
+    let aiCollabMinutes = 0;
+    if (input.activityDistribution) {
+      aiCollabMinutes = input.activityDistribution['AI 协作'] || input.activityDistribution['ai_collab'] || 0;
+    }
+    if (input.totalWorkMinutes > 0) {
+      const ratio = Math.round(aiCollabMinutes / input.totalWorkMinutes * 100);
+      prompt += `\n- AI 协作时长占比：${ratio}%`;
+    }
+  } else {
+    prompt += `
+- 今日无 AgentTask 活动`;
+  }
+
+  // ===== D4 工作节奏 =====
+  prompt += `\n\n## D4 工作节奏分析
+- 工作起止：${startTime} ~ ${endTime}
+- 总工作时长：${input.totalWorkMinutes} 分钟${input.totalWorkMinutes > 600 ? '（>10h ⚠️ 超时）' : ''}
+- 最长心流时段：${input.longestFlowMinutes} 分钟（参考连续工作健康线 ≤ 120 分钟）
+- 备注：12:00-14:00 / 18:00-19:00 的锁屏属正常休息`;
+
+  // ===== D5 沟通协作质量 =====
+  prompt += `\n\n## D5 沟通协作质量分析`;
+  if (commQ && (commQ.communicationMinutes > 0 || commQ.meetingMinutes > 0)) {
+    prompt += `
+- 沟通总时长：${commQ.communicationMinutes} 分钟
+- 有明确主题的沟通占比：${Math.round(commQ.communicationEfficiency * 100)}%（基于截屏 chatContext.topic 结构化字段，未读消息内容）
+- 会议时长：${commQ.meetingMinutes} 分钟，会后 30min 内有代码/文档产出关联率：${Math.round(commQ.meetingProductivity * 100)}%
+- 从深度工作切到沟通的频率：${commQ.contextSwitchToComm} 次
+- 沟通对象集中度：Top1 占 ${Math.round(commQ.collaborationFocus * 100)}%`;
+    if (commQ.topChatTargets.length > 0) {
+      prompt += `\n- Top 沟通对象：` + commQ.topChatTargets.slice(0, 3).map(t => `${t.target}(${t.minutes}min)`).join('、');
+    }
+  } else {
+    prompt += `
+- 今日基本无沟通活动`;
+  }
+
+  // ===== Top 应用（参考，非诊断依据） =====
+  if (topApps.length > 0) {
+    prompt += `\n\n## Top 使用应用（参考）\n`;
+    prompt += topApps.slice(0, 5).map(a => `- ${a.name}: ${a.minutes} 分钟`).join('\n');
+  }
+
+  // ===== 浏览行为（D5/D2 辅助） =====
+  if (input.browsingSummary && input.browsingSummary.topDomains.length > 0) {
     const browsing = input.browsingSummary;
-    if (browsing.topDomains.length > 0) {
-      prompt += `\n\n## 浏览行为\n`;
-      prompt += `- 工作相关浏览：约 ${browsing.workMinutes} 分钟\n`;
-      prompt += `- 娱乐浏览：约 ${browsing.entertainmentMinutes} 分钟\n`;
-      prompt += `- 常访问网站：${browsing.topDomains.slice(0, 5).map(d => d.domain).join('、')}`;
+    prompt += `\n\n## 浏览行为
+- 工作相关浏览：约 ${browsing.workMinutes} 分钟
+- 娱乐浏览：约 ${browsing.entertainmentMinutes} 分钟
+- 常访问网站：${browsing.topDomains.slice(0, 5).map(d => d.domain).join('、')}`;
+  }
+
+  // ===== Agent 任务详情 =====
+  if (ats && ats.tasks.length > 0) {
+    prompt += `\n\n## Agent Task 任务详情\n`;
+    for (const task of ats.tasks.slice(0, 10)) {
+      prompt += `- [${task.status}] ${task.summary}（${task.startTime}${task.endTime ? ' ~ ' + task.endTime : ''}）\n`;
     }
   }
 
-  // AgentTask 任务概况
-  if (input.agentTaskSummary && input.agentTaskSummary.totalTasks > 0) {
-    const ats = input.agentTaskSummary;
-    prompt += `\n\n## Agent Task 任务概况\n`;
-    prompt += `- 总任务数：${ats.totalTasks}\n`;
-    prompt += `- 今日完成：${ats.completedToday}\n`;
-    prompt += `- 进行中：${ats.inProgress}\n`;
-    if (ats.failedToday > 0) prompt += `- 今日失败：${ats.failedToday}\n`;
-    if (ats.waitingDecision > 0) prompt += `- 等待决策：${ats.waitingDecision}\n`;
-    if (ats.tasks.length > 0) {
-      prompt += `- 任务列表：\n`;
-      for (const task of ats.tasks.slice(0, 10)) {
-        prompt += `  - [${task.status}] ${task.summary}（${task.startTime}${task.endTime ? ' ~ ' + task.endTime : ''}）\n`;
-      }
+  // ===== 近 7 天结构化趋势 =====
+  if (input.trendLines && input.trendLines.length > 0) {
+    prompt += `\n\n## 近 7 天趋势（结构化）`;
+    for (const line of input.trendLines) {
+      prompt += `\n- ${line.label}：${line.series}`;
     }
   }
 
-  // 注入近 7 天日报供纵向对比
+  // ===== 历史日报建议追踪 =====
   if (input.recentReports && input.recentReports.length > 0) {
-    prompt += `\n\n## 过去 ${input.recentReports.length} 天的日报（供纵向对比参考，从近到远）\n`;
-    for (const report of input.recentReports) {
+    prompt += `\n\n## 近 ${input.recentReports.length} 天日报与建议追踪（从近到远）`;
+    for (const report of input.recentReports.slice(0, 5)) {
       prompt += `\n### ${report.date}\n`;
-      prompt += `- 总工作：${report.totalWorkMinutes}分钟 | 深度工作：${report.deepWorkMinutes}分钟 | 最长心流：${report.longestFlowMinutes}分钟 | 心流被打断：${report.flowInterruptions}次\n`;
-      prompt += `- 总结：${report.narrative}\n`;
-      if (report.diagnosis && report.diagnosis.length > 0) {
-        prompt += `- 问题：${report.diagnosis.map(d => d.problem).join('；')}\n`;
-      }
+      prompt += `- 摘要：${report.narrative}\n`;
       if (report.structuredSuggestions && report.structuredSuggestions.length > 0) {
-        prompt += `- 建议：${report.structuredSuggestions.map(s => s.action).join('；')}\n`;
+        prompt += `- 历史建议：${report.structuredSuggestions.map(s => s.action).join('；')}\n`;
       }
     }
-    prompt += `\n请对比近几天的数据趋势和建议落实情况，分析今天是否有改善，并在 diagnosis 或 suggestions 中体现。`;
+    prompt += `\n请在 diagnosis 中说明历史建议是否已落实、今日是否改善。`;
   }
 
-  prompt += `\n\n---\n\n请输出 JSON 格式：
+  // ===== 分时段预分析摘要 =====
+  if (input.periodAnalyses && input.periodAnalyses.length > 0) {
+    prompt += `\n\n## 分时段预分析摘要（Stage 1 输出）`;
+    for (const p of input.periodAnalyses) {
+      prompt += `\n### ${p.periodLabel}
+- 摘要：${p.periodSummary}
+- 关键活动：${p.keyActivities.join('、') || '无'}
+- 心流质量：${p.flowQuality}
+- 沟通质量：${p.communicationQuality}
+- 主项目：${p.projectFocus}
+- 产出评分：${p.productivityScore}/10`;
+      if (p.interruptionDetail.length > 0) {
+        prompt += `\n- 打断：` + p.interruptionDetail.map(d => `${d.from}→${d.to}(${d.recoveryMinutes}min:${d.reason})`).join('；');
+      }
+    }
+  }
+
+  // ===== 输出格式 =====
+  prompt += `\n\n---\n\n请输出严格 JSON：
 {
-  "narrative": "今日总结（150字以内，一段话概括今天做了什么、效率如何）",
+  "narrative": "今日总结（150字以内，含 5 维度一句话评价）",
+  "dimensionScores": {
+    "deepProductivity": { "score": 7, "trend": "↑", "detail": "一句话说明" },
+    "attentionHealth": { "score": 5, "trend": "↓", "detail": "一句话说明" },
+    "aiCollabEfficiency": { "score": 6, "trend": "→", "detail": "一句话说明" },
+    "workPace": { "score": 8, "trend": "↑", "detail": "一句话说明" },
+    "communicationQuality": { "score": 7, "trend": "→", "detail": "一句话说明" }
+  },
   "workTimeline": [
-    {"timeRange": "09:00-10:30", "activity": "在 focus-cat 项目编写截屏分析逻辑", "category": "deep_work"},
-    {"timeRange": "10:30-11:00", "activity": "钉钉讨论需求方案", "category": "communication"},
-    ...
+    {"timeRange": "09:00-10:30", "activity": "在 focus-cat 项目编写截屏分析逻辑", "category": "deep_work"}
   ],
   "diagnosis": [
-    {
-      "problem": "上午心流被 IM 打断 3 次",
-      "evidence": "10:15、10:42、11:05 分别从 IDE 切到钉钉，每次中断后平均 8 分钟才恢复编码",
-      "impact": "估计损失约 25 分钟有效编码时间"
-    }
+    { "problem": "...", "evidence": "...", "impact": "..." }
   ],
   "structuredSuggestions": [
-    {
-      "action": "明天 9:00-11:00 设为免打扰时段，钉钉设静默",
-      "reason": "上午是你编码效率最高的时段，但今天被打断了 3 次",
-      "expectedEffect": "预计可多获得 30 分钟连续心流时间"
-    }
+    { "action": "...", "reason": "...", "expectedEffect": "..." }
   ]
 }
 
 要求：
-1. workTimeline：按时间顺序列出主要工作段（合并相近的活动，不超过 8 条），category 取值：deep_work/communication/browsing/break/other
-2. diagnosis：分析今天效率方面的 2-3 个核心问题，必须有数据证据和影响量化，没有明显问题可以少写
-3. structuredSuggestions：给出 2-3 条明天可立即执行的具体建议，每条必须包含原因和预期效果
-4. narrative：简洁概括即可，不要重复 diagnosis 的内容
-5. 所有内容基于数据说话，不要空泛`;
+1. dimensionScores：5 个维度都要给，score 1-10，trend ∈ ↑↓→，detail 简洁
+2. 权重自主判断：根据今天的数据特征，在 diagnosis 中说明你最关注哪些维度及原因
+3. 禁止使用"App 切换总次数"作为诊断依据
+4. workTimeline ≤ 8 条；diagnosis 2-3 条；structuredSuggestions 2-3 条
+5. 所有内容基于数据说话，不要空泛
+6. 沟通协作分析仅基于结构化字段，不要揣测消息内容`;
 
   return prompt;
 }
@@ -285,6 +530,9 @@ function parseAiReportResponse(content: string, input: DayAnalysisInput): DailyR
     // 兼容旧格式：如果 LLM 返回了 suggestions 但没返回 structuredSuggestions
     const suggestions = parsed.suggestions || parsed.structuredSuggestions?.map((s: any) => s.action) || [];
 
+    // 校验维度评分（5 个维度都需要给）
+    const dimensionScores = normalizeDimensionScores(parsed.dimensionScores);
+
     return {
       date: input.date,
       narrative: parsed.narrative || '今日数据已收集，AI 分析暂时不可用。',
@@ -297,23 +545,50 @@ function parseAiReportResponse(content: string, input: DayAnalysisInput): DailyR
       workTimeline: parsed.workTimeline || undefined,
       diagnosis: parsed.diagnosis || undefined,
       structuredSuggestions: parsed.structuredSuggestions || undefined,
+      dimensionScores,
     };
   } catch {
     return generateFallbackReport(input);
   }
 }
 
-/** 当 AI 不可用时的降级日报 */
+function normalizeDimensionScores(raw: any): DailyReport['dimensionScores'] | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const keys: Array<keyof NonNullable<DailyReport['dimensionScores']>> = [
+    'deepProductivity', 'attentionHealth', 'aiCollabEfficiency', 'workPace', 'communicationQuality',
+  ];
+  const result: any = {};
+  for (const k of keys) {
+    const v = raw[k];
+    if (!v || typeof v !== 'object') {
+      result[k] = { score: 5, trend: '→', detail: '数据不足' } as DimensionScore;
+      continue;
+    }
+    const score = typeof v.score === 'number' ? Math.max(1, Math.min(10, Math.round(v.score))) : 5;
+    const trend: DimensionScore['trend'] = ['↑', '↓', '→'].includes(v.trend) ? v.trend : '→';
+    const detail = typeof v.detail === 'string' ? v.detail : '';
+    result[k] = { score, trend, detail };
+  }
+  return result;
+}
+
+/** 当 AI 不可用时的降级日报（适配 5 维度新结构） */
 function generateFallbackReport(input: DayAnalysisInput): DailyReport {
   const topApps = getTopApps(input.windowEvents);
   const topAppsText = topApps.slice(0, 3).map(a => `${a.name}(${a.minutes}分钟)`).join('、');
 
-  let narrative = `今天你共工作了 ${input.totalWorkMinutes} 分钟，其中深度工作 ${input.deepWorkMinutes} 分钟。主要使用了 ${topAppsText}。最长心流时段持续了 ${input.longestFlowMinutes} 分钟，心流被打断了 ${input.flowInterruptions} 次。`;
+  const semInter = input.semanticInterruption;
+  const commQ = input.communicationQuality;
+  const ats = input.agentTaskSummary;
+
+  const semCount = semInter?.semanticInterruptions ?? input.flowInterruptions;
+  const fragIndex = semInter?.fragmentationIndex ?? 0;
+
+  let narrative = `今天你共工作了 ${input.totalWorkMinutes} 分钟，其中深度工作 ${input.deepWorkMinutes} 分钟。主要使用了 ${topAppsText}。最长心流时段 ${input.longestFlowMinutes} 分钟，语义打断 ${semCount} 次（碎片指数 ${fragIndex.toFixed(3)}）。`;
 
   if (input.gitSummary && input.gitSummary.totalCommits > 0) {
     narrative += ` 代码产出：${input.gitSummary.totalCommits} 次提交，+${input.gitSummary.totalInsertions}/-${input.gitSummary.totalDeletions} 行。`;
   }
-
   if (input.projectTimeMap) {
     const topProject = Object.entries(input.projectTimeMap).sort(([, a], [, b]) => b - a)[0];
     if (topProject) {
@@ -325,43 +600,49 @@ function generateFallbackReport(input: DayAnalysisInput): DailyReport {
   const diagnosis: import('../shared/types').DiagnosisItem[] = [];
   const structuredSuggestions: import('../shared/types').SuggestionItem[] = [];
 
-  if (input.flowInterruptions > 3) {
-    suggestions.push(`今天心流被打断了 ${input.flowInterruptions} 次，建议在深度工作时段开启 IM 静默模式。`);
+  // D2：碎片化诊断（基于语义打断而非裸切换）
+  if (semInter && semInter.fragmentationIndex >= 0.05) {
+    suggestions.push(`今天碎片指数 ${semInter.fragmentationIndex.toFixed(3)}，超出健康线 0.05，建议在深度工作时段开启 IM 静默。`);
     diagnosis.push({
-      problem: '心流频繁被打断',
-      evidence: `今日心流被 IM/沟通打断 ${input.flowInterruptions} 次`,
-      impact: `估计损失 ${input.flowInterruptions * 8} 分钟恢复时间`,
+      problem: '注意力碎片化超线',
+      evidence: `语义打断 ${semInter.semanticInterruptions} 次，平均恢复 ${semInter.avgRecoveryMinutes} 分钟，碎片指数 ${semInter.fragmentationIndex.toFixed(3)}`,
+      impact: `估计损失 ${semInter.semanticInterruptions * semInter.avgRecoveryMinutes} 分钟有效时间`,
     });
     structuredSuggestions.push({
-      action: '深度工作时段开启 IM 静默模式',
-      reason: `心流被打断 ${input.flowInterruptions} 次，每次恢复约需 8 分钟`,
-      expectedEffect: `预计减少 ${Math.round(input.flowInterruptions * 0.6)} 次中断`,
+      action: '深度工作时段开启 IM 静默模式（钉钉/微信免打扰）',
+      reason: `碎片指数 ${semInter.fragmentationIndex.toFixed(3)} > 健康线 0.05`,
+      expectedEffect: `预计减少约 ${Math.round(semInter.semanticInterruptions * 0.6)} 次语义打断`,
     });
   }
-  if (input.deepWorkMinutes < input.totalWorkMinutes * 0.4) {
+
+  // D1：深度工作占比诊断
+  const deepRatio = input.totalWorkMinutes > 0 ? input.deepWorkMinutes / input.totalWorkMinutes : 0;
+  if (deepRatio < 0.4 && input.totalWorkMinutes > 0) {
     suggestions.push('深度工作占比偏低，建议每天安排固定的 2 小时无干扰工作时段。');
     diagnosis.push({
-      problem: '深度工作占比偏低',
-      evidence: `深度工作 ${input.deepWorkMinutes} 分钟，仅占总工作时长的 ${Math.round(input.deepWorkMinutes / input.totalWorkMinutes * 100)}%`,
+      problem: '深度产出占比偏低',
+      evidence: `深度工作 ${input.deepWorkMinutes} 分钟，仅占总工作时长的 ${Math.round(deepRatio * 100)}%`,
       impact: '浅层工作消耗大量时间但产出有限',
     });
     structuredSuggestions.push({
       action: '安排每日固定 2 小时无干扰深度工作时段',
-      reason: `当前深度工作占比仅 ${Math.round(input.deepWorkMinutes / input.totalWorkMinutes * 100)}%，低于 40% 的健康线`,
+      reason: `当前深度工作占比 ${Math.round(deepRatio * 100)}% < 40% 健康线`,
       expectedEffect: '预计深度工作占比提升至 50% 以上',
     });
   }
+
+  // D5：娱乐浏览
   if (input.browsingSummary && input.browsingSummary.entertainmentMinutes > 30) {
     suggestions.push(`今天娱乐浏览约 ${input.browsingSummary.entertainmentMinutes} 分钟，建议控制在 20 分钟以内。`);
     structuredSuggestions.push({
-      action: `将娱乐浏览控制在 20 分钟以内`,
+      action: '将娱乐浏览控制在 20 分钟以内',
       reason: `今天娱乐浏览 ${input.browsingSummary.entertainmentMinutes} 分钟，超出合理范围`,
       expectedEffect: `预计回收 ${input.browsingSummary.entertainmentMinutes - 20} 分钟有效工作时间`,
     });
   }
 
-  // 基于 top apps 生成简易工作流水线
   const workTimeline = buildFallbackTimeline(input);
+  const dimensionScores = buildFallbackDimensionScores(input);
 
   return {
     date: input.date,
@@ -375,6 +656,45 @@ function generateFallbackReport(input: DayAnalysisInput): DailyReport {
     workTimeline,
     diagnosis: diagnosis.length > 0 ? diagnosis : undefined,
     structuredSuggestions: structuredSuggestions.length > 0 ? structuredSuggestions : undefined,
+    dimensionScores,
+    periodAnalyses: input.periodAnalyses,
+  };
+}
+
+/** 降级模式下的 5 维度评分（基于规则估算） */
+function buildFallbackDimensionScores(input: DayAnalysisInput): DailyReport['dimensionScores'] {
+  function score(value: number): number {
+    return Math.max(1, Math.min(10, Math.round(value)));
+  }
+
+  const deepRatio = input.totalWorkMinutes > 0 ? input.deepWorkMinutes / input.totalWorkMinutes : 0;
+  const deepScore = deepRatio >= 0.5 ? 9 : deepRatio >= 0.4 ? 7 : deepRatio >= 0.3 ? 6 : 4;
+
+  const semInter = input.semanticInterruption;
+  const fragIndex = semInter?.fragmentationIndex ?? 0;
+  const attentionScore = fragIndex <= 0.03 ? 9 : fragIndex <= 0.05 ? 7 : fragIndex <= 0.08 ? 5 : 3;
+
+  const ats = input.agentTaskSummary;
+  let aiScore = 6;
+  if (ats && (ats.completedToday + ats.failedToday) > 0) {
+    const rate = ats.completedToday / (ats.completedToday + ats.failedToday);
+    aiScore = rate >= 0.85 ? 9 : rate >= 0.7 ? 7 : rate >= 0.5 ? 5 : 3;
+  }
+
+  const paceScore = input.totalWorkMinutes <= 600 ? 7 : 5;
+
+  const commQ = input.communicationQuality;
+  let commScore = 6;
+  if (commQ && commQ.communicationMinutes > 0) {
+    commScore = commQ.communicationEfficiency >= 0.7 ? 8 : commQ.communicationEfficiency >= 0.4 ? 6 : 4;
+  }
+
+  return {
+    deepProductivity: { score: score(deepScore), trend: '→', detail: `深度工作占比 ${Math.round(deepRatio * 100)}%` },
+    attentionHealth: { score: score(attentionScore), trend: '→', detail: `碎片指数 ${fragIndex.toFixed(3)}` },
+    aiCollabEfficiency: { score: score(aiScore), trend: '→', detail: ats ? `Agent 任务 ${ats.totalTasks} 个` : 'AI 协作数据不足' },
+    workPace: { score: score(paceScore), trend: '→', detail: `总工作 ${input.totalWorkMinutes} 分钟` },
+    communicationQuality: { score: score(commScore), trend: '→', detail: commQ ? `沟通 ${commQ.communicationMinutes} 分钟，主题明确率 ${Math.round(commQ.communicationEfficiency * 100)}%` : '无沟通数据' },
   };
 }
 

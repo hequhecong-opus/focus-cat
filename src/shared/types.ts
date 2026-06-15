@@ -367,6 +367,41 @@ export interface SuggestionItem {
   expectedEffect: string;
 }
 
+/** 维度评分（5 维度评价体系，每个维度独立打分） */
+export interface DimensionScore {
+  /** 1-10 分 */
+  score: number;
+  /** 趋势箭头 */
+  trend: '↑' | '↓' | '→';
+  /** 一句话说明该维度的评分依据 */
+  detail: string;
+}
+
+/** 时段预分析结果（Stage 1 flash 输出，每 2 小时一段） */
+export interface PeriodPreAnalysis {
+  /** 时段标签，如 "上午前半 (09:00-11:00)" */
+  periodLabel: string;
+  /** 该时段 2-3 句话概括 */
+  periodSummary: string;
+  /** 主要活动列表 */
+  keyActivities: string[];
+  /** 心流质量 */
+  flowQuality: 'high' | 'medium' | 'low';
+  /** 打断详情（语义打断的细粒度记录） */
+  interruptionDetail: Array<{
+    from: string;
+    to: string;
+    recoveryMinutes: number;
+    reason: string;
+  }>;
+  /** 该时段主要项目 */
+  projectFocus: string;
+  /** 沟通质量 */
+  communicationQuality: 'focused' | 'scattered' | 'idle';
+  /** 该时段产出评分 1-10 */
+  productivityScore: number;
+}
+
 /** 日报数据 */
 export interface DailyReport {
   date: string;
@@ -384,6 +419,16 @@ export interface DailyReport {
   diagnosis?: DiagnosisItem[];
   /** 结构化提效建议 */
   structuredSuggestions?: SuggestionItem[];
+  /** 5 维度评分（D1-D5，新增） */
+  dimensionScores?: {
+    deepProductivity: DimensionScore;
+    attentionHealth: DimensionScore;
+    aiCollabEfficiency: DimensionScore;
+    workPace: DimensionScore;
+    communicationQuality: DimensionScore;
+  };
+  /** 分时段预分析摘要（Stage 1 输出，新增） */
+  periodAnalyses?: PeriodPreAnalysis[];
 }
 
 /** 猫咪提示 */

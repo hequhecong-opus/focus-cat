@@ -114,3 +114,43 @@
   --fc-z-modal: 1000;
   --fc-z-toast: 2000;
 }
+
+/* ====================================================
+   Light Theme Override
+   Activated via [data-theme="light"] on <html>
+   ==================================================== */
+
+[data-theme="light"] {
+  /* ─── Background Layers (lightest → slightly darker) ─── */
+  --fc-bg-base: #FFFFFF;
+  --fc-bg-surface: #F8F8FA;
+  --fc-bg-elevated: #F0F0F4;
+  --fc-bg-hover: #E8E8EE;
+  --fc-bg-active: #DDDDE5;
+
+  /* ─── Glass / Frosted panels ─── */
+  --fc-glass-bg: rgba(255, 255, 255, 0.78);
+  --fc-glass-border: rgba(0, 0, 0, 0.06);
+  --fc-glass-bg-hover: rgba(248, 248, 250, 0.88);
+
+  /* ─── Text ─── */
+  --fc-text-primary: rgba(13, 13, 15, 0.88);
+  --fc-text-secondary: rgba(13, 13, 15, 0.56);
+  --fc-text-tertiary: rgba(13, 13, 15, 0.32);
+  --fc-text-inverse: #FFFFFF;
+
+  /* ─── Border ─── */
+  --fc-border-subtle: rgba(0, 0, 0, 0.05);
+  --fc-border-default: rgba(0, 0, 0, 0.09);
+  --fc-border-strong: rgba(0, 0, 0, 0.15);
+
+  /* ─── Shadows (lighter for light mode) ─── */
+  --fc-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --fc-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+  --fc-shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.12);
+
+  /* ─── Brand adjustments (slightly deeper for contrast on white) ─── */
+  --fc-brand-primary-glow: rgba(52, 211, 153, 0.18);
+  --fc-brand-secondary-glow: rgba(167, 139, 250, 0.15);
+  --fc-brand-accent-glow: rgba(251, 191, 36, 0.15);
+}

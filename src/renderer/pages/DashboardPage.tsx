@@ -1,3 +1,10 @@
+/**
+ * @deprecated since V2 (commit e38339a)
+ *
+ * V2 重设计后此页面已从主导航中移除。仍保留文件以便 git 历史追溯与潜在回退。
+ * 新版主页参见 `FocusPanelPage.tsx`（当下） + `ReviewPage.tsx`（回顾）。
+ * 不要在新代码中引用此组件。
+ */
 import React, { useState, useEffect, useCallback } from 'react';
 import { DailyReport, FlowState, WorkModeStats } from '../../shared/types';
 

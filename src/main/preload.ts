@@ -55,10 +55,26 @@ contextBridge.exposeInMainWorld('focusCatApi', {
     ipcRenderer.on('navigate', (_event, page) => callback(page));
   },
 
+  // 主题变化监听
+  onThemeChange: (callback: (isDark: boolean) => void) => {
+    const handler = (_event: any, isDark: boolean) => callback(isDark);
+    ipcRenderer.on('theme:changed', handler);
+    return () => { ipcRenderer.removeListener('theme:changed', handler); };
+  },
+  getTheme: () => ipcRenderer.invoke('theme:get'),
+
   // Focus Session tick 监听
   onSessionTick: (callback: (state: any) => void) => {
     const handler = (_event: any, state: any) => callback(state);
     ipcRenderer.on('focus-session:tick', handler);
     return () => { ipcRenderer.removeListener('focus-session:tick', handler); };
   },
+
+  // ===== 灵宠等级（Pet Level）=====
+  getPetLevel: () => ipcRenderer.invoke('pet:get-level'),
+  setPetLevel: (level: 1 | 2 | 3 | 4) => ipcRenderer.invoke('pet:set-level', { level }),
+  listPetLevels: () => ipcRenderer.invoke('pet:list-all'),
+
+  // ===== 灵宠变身（Spirit Pet Morph）=====
+  triggerSpiritPet: () => ipcRenderer.invoke('pet:trigger-spirit'),
 });

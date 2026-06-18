@@ -129,6 +129,12 @@ export function FocusPanelPage() {
     : session.status === 'break' ? 'session-break'
     : 'session-idle';
 
+  // Augment with flow-state visual cue: distracted -> warning glow on the focus ring
+  // (style defined at global.css L525: .session-distracted .focus-ring-progress { stroke: var(--fc-warning); ... })
+  const focusRingClass = flowInfo.state === 'distracted'
+    ? `${sessionClass} session-distracted`
+    : sessionClass;
+
   // Flow state display
   const flowStateLabels: Record<string, { label: string; color: string }> = {
     idle: { label: '空闲', color: 'var(--fc-text-tertiary)' },
@@ -152,7 +158,7 @@ export function FocusPanelPage() {
       </div>
 
       {/* Main Focus Ring */}
-      <div className={`focus-ring-container ${sessionClass}`} style={{ display: 'flex', justifyContent: 'center', marginBottom: 'var(--fc-space-10)' }}>
+      <div className={`focus-ring-container ${focusRingClass}`} style={{ display: 'flex', justifyContent: 'center', marginBottom: 'var(--fc-space-10)' }}>
         <div className="focus-ring" style={{ width: 240, height: 240 }}>
           <svg width="240" height="240" viewBox="0 0 240 240">
             <circle className="focus-ring-track" cx="120" cy="120" r={ringRadius} />

@@ -1,3 +1,10 @@
+/**
+ * @deprecated since V2 (commit e38339a)
+ *
+ * V2 重设计后此页面已从主导航中移除。仍保留文件以便 git 历史追溯与潜在回退。
+ * 当前的"开始一天"流程已并入 `FocusPanelPage.tsx` 的目标设定区。
+ * 不要在新代码中引用此组件。
+ */
 import React, { useState, useEffect } from 'react';
 
 interface SuggestionItem {

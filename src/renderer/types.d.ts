@@ -34,6 +34,12 @@ interface FocusCatApi {
   invoke: (channel: string, ...args: any[]) => Promise<any>;
   onNavigate: (callback: (page: string) => void) => void;
   onSessionTick?: (callback: (state: FocusSessionState) => void) => (() => void) | undefined;
+  // 灵宠等级
+  getPetLevel?: () => Promise<{ level: number; spec: any }>;
+  setPetLevel?: (level: 1 | 2 | 3 | 4) => Promise<{ ok: boolean; level?: number; error?: string }>;
+  listPetLevels?: () => Promise<Array<{ level: number; name: string; displayName: string; emoji: string }>>;
+  // 灵宠变身
+  triggerSpiritPet?: () => Promise<{ ok: boolean; level: number; spiritName: string }>;
 }
 
 declare global {

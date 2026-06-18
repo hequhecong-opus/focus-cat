@@ -458,7 +458,8 @@ function DailyDetail({ day }: { day: DailyTaskSummary }) {
     .map(([projectName, data]) => ({
       projectName,
       emoji: data.emoji,
-      items: data.items,
+      // 同项目内任务按 startTime 倒序（最新的在最上面）
+      items: [...data.items].sort((a, b) => (b.startTime || '').localeCompare(a.startTime || '')),
       totalMinutes: data.items.reduce((s, x) => s + x.minutesOnThisDay, 0),
     }))
     .sort((a, b) => b.totalMinutes - a.totalMinutes);

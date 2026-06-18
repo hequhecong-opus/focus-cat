@@ -2,23 +2,37 @@ import cron from 'node-cron';
 import {
   getWindowEvents, getAppSwitchEvents, getKeyboardEvents,
   getScreenshotInsights, getGitSnapshots, getBrowserUrlEvents,
-  saveDailyReport, getDailyReport, getRecentReports,
+  saveDailyReport, getDailyReport, getRecentReports, runDataCleanup,
 } from './database';
 import { generateDailyReport } from './ai-service';
 import {
   WorkModeStats, APP_CATEGORY, WorkMode, ScreenshotInsight,
   ENTERTAINMENT_DOMAINS, IM_BUNDLE_IDS, DEEP_WORK_BUNDLE_IDS, DailyReport,
+  WeeklyReport, MonthlyReport, DimensionWeekComparison,
 } from '../shared/types';
 import { AgentTaskMonitor } from './agent-task-monitor';
 
 /**
  * 日报调度器
- * 每 10 分钟自动生成/更新当天的工作日报
+ * 动态触发：当用户 idle > 20 分钟且当日数据充足时自动生成日报
+ * Fallback：每天 20:00 cron 兜底触发
  */
 export class ReportScheduler {
   private cronJob: cron.ScheduledTask | null = null;
   private onReportGenerated: ((date: string) => void) | null = null;
   private taskMonitor: AgentTaskMonitor | null = null;
+  /** 今日是否已生成日报（避免重复） */
+  private todayReportGenerated: boolean = false;
+  /** 用户空闲秒数（由外部注入） */
+  private currentIdleSeconds: number = 0;
+  /** idle 触发检测定时器 */
+  private idleCheckTimer: ReturnType<typeof setInterval> | null = null;
+  /** idle 触发阈值（秒）：用户空闲超过此值时考虑生成日报 */
+  private static readonly IDLE_TRIGGER_THRESHOLD_SEC = 20 * 60;
+  /** 数据充足阈值：至少需要多少条 window_events 才认为数据充足 */
+  private static readonly MIN_DATA_EVENTS = 50;
+  /** 周级清理 cron */
+  private cleanupCronJob: cron.ScheduledTask | null = null;
 
   /** 注入 AgentTask 监控器（供日报使用） */
   setTaskMonitor(monitor: AgentTaskMonitor): void {
@@ -28,18 +42,69 @@ export class ReportScheduler {
   start(onReportGenerated?: (date: string) => void): void {
     this.onReportGenerated = onReportGenerated || null;
 
-    // 每天 20:00 自动生成当日日报
+    // Fallback: 每天 20:00 兜底生成当日日报
     this.cronJob = cron.schedule('0 20 * * *', () => {
       this.generateTodayReport();
     });
 
-    console.log('[ReportScheduler] Scheduled daily report at 20:00');
+    // 每 60 秒检测一次 idle 状态，满足条件时动态触发
+    this.idleCheckTimer = setInterval(() => {
+      this.checkIdleTrigger();
+    }, 60 * 1000);
+
+    // 每日零点重置 todayReportGenerated 标记
+    cron.schedule('0 0 * * *', () => {
+      this.todayReportGenerated = false;
+    });
+
+    // 每周日凌晨 3:00 运行数据清理（聚合归档 30 天前的高频原始事件）
+    this.cleanupCronJob = cron.schedule('0 3 * * 0', () => {
+      console.log('[ReportScheduler] Weekly data cleanup triggered');
+      const result = runDataCleanup();
+      console.log(`[ReportScheduler] Cleanup done: ${result.archivedDays} days archived, ${result.deletedRows} rows deleted`);
+    });
+
+    console.log('[ReportScheduler] Scheduled: dynamic idle trigger + 20:00 fallback + weekly cleanup');
   }
 
   stop(): void {
     if (this.cronJob) {
       this.cronJob.stop();
       this.cronJob = null;
+    }
+    if (this.cleanupCronJob) {
+      this.cleanupCronJob.stop();
+      this.cleanupCronJob = null;
+    }
+    if (this.idleCheckTimer) {
+      clearInterval(this.idleCheckTimer);
+      this.idleCheckTimer = null;
+    }
+  }
+
+  /** 外部注入当前用户空闲秒数（由 systemState 事件驱动） */
+  updateIdleSeconds(idleSeconds: number): void {
+    this.currentIdleSeconds = idleSeconds;
+  }
+
+  /** 检测 idle 条件，满足时动态触发日报生成 */
+  private checkIdleTrigger(): void {
+    if (this.todayReportGenerated) return;
+
+    const now = new Date();
+    const hour = now.getHours();
+    // 仅在 17:00 ~ 23:59 之间允许 idle 触发（避免午休误触发）
+    if (hour < 17) return;
+
+    if (this.currentIdleSeconds >= ReportScheduler.IDLE_TRIGGER_THRESHOLD_SEC) {
+      // 检查今日数据是否充足
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const todayEnd = todayStart + 24 * 60 * 60 * 1000;
+      const windowEvents = getWindowEvents(todayStart, todayEnd);
+      if (windowEvents.length >= ReportScheduler.MIN_DATA_EVENTS) {
+        console.log(`[ReportScheduler] Idle trigger: ${this.currentIdleSeconds}s idle, ${windowEvents.length} events`);
+        this.generateTodayReport();
+      }
     }
   }
 
@@ -149,6 +214,7 @@ export class ReportScheduler {
 
     saveDailyReport(report);
     console.log(`[ReportScheduler] Report saved for ${dateStr}`);
+    this.todayReportGenerated = true;
 
     if (this.onReportGenerated) {
       this.onReportGenerated(dateStr);
@@ -806,4 +872,231 @@ export function splitInsightsByPeriod(
       insights: insights.filter(i => i.timestamp >= startTs && i.timestamp < endTs),
     };
   });
+}
+
+// ===== 周报/月报生成 =====
+
+/**
+ * 生成周报：基于 7 天日报的 dimensionScores，计算 5 维度雷达图趋势 + 周环比。
+ * 可手动触发调用。
+ */
+export function generateWeeklyReport(endDate?: Date): WeeklyReport | null {
+  const end = endDate || new Date();
+  // 本周一开始（ISO 周：周一为第一天）
+  const dayOfWeek = end.getDay() || 7; // Sunday=7
+  const thisMonday = new Date(end);
+  thisMonday.setDate(end.getDate() - dayOfWeek + 1);
+  thisMonday.setHours(0, 0, 0, 0);
+
+  const lastMonday = new Date(thisMonday);
+  lastMonday.setDate(thisMonday.getDate() - 7);
+
+  // 获取本周日报
+  const thisWeekReports: DailyReport[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(thisMonday);
+    d.setDate(thisMonday.getDate() + i);
+    const dateStr = formatWeekDate(d);
+    const report = getDailyReport(dateStr);
+    if (report) thisWeekReports.push(report);
+  }
+
+  if (thisWeekReports.length === 0) return null;
+
+  // 获取上周日报
+  const lastWeekReports: DailyReport[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(lastMonday);
+    d.setDate(lastMonday.getDate() + i);
+    const dateStr = formatWeekDate(d);
+    const report = getDailyReport(dateStr);
+    if (report) lastWeekReports.push(report);
+  }
+
+  // 计算本周 5 维度平均分
+  const thisWeekAvg = calcDimensionAverages(thisWeekReports);
+  const lastWeekAvg = calcDimensionAverages(lastWeekReports);
+
+  // 周环比
+  const weekOverWeek = buildWeekComparison(thisWeekAvg, lastWeekAvg);
+
+  // 总工作时长
+  const totalWorkMinutes = thisWeekReports.reduce((s, r) => s + r.totalWorkMinutes, 0);
+  const totalDeepWorkMinutes = thisWeekReports.reduce((s, r) => s + r.deepWorkMinutes, 0);
+
+  // 亮点和改进机会
+  const highlights: string[] = [];
+  const improvements: string[] = [];
+  for (const comp of weekOverWeek) {
+    if (comp.trend === 'improved' && comp.changePercent >= 10) {
+      highlights.push(`${comp.dimensionLabel}提升 ${comp.changePercent}%`);
+    } else if (comp.trend === 'declined' && comp.changePercent <= -10) {
+      improvements.push(`${comp.dimensionLabel}下降 ${Math.abs(comp.changePercent)}%`);
+    }
+  }
+
+  // 如果最长心流有突破
+  const maxFlow = Math.max(...thisWeekReports.map(r => r.longestFlowMinutes));
+  if (maxFlow >= 90) {
+    highlights.push(`本周最长心流达到 ${maxFlow} 分钟`);
+  }
+
+  const weekNum = getISOWeekNumber(thisMonday);
+  const weekId = `${thisMonday.getFullYear()}-W${weekNum.toString().padStart(2, '0')}`;
+
+  return {
+    weekId,
+    startDate: formatWeekDate(thisMonday),
+    endDate: formatWeekDate(new Date(thisMonday.getTime() + 6 * 24 * 60 * 60 * 1000)),
+    totalWorkMinutes,
+    totalDeepWorkMinutes,
+    dimensionAverages: thisWeekAvg,
+    weekOverWeek,
+    highlights,
+    improvements,
+    dailyReportDates: thisWeekReports.map(r => r.date),
+  };
+}
+
+/**
+ * 生成月报：基于当月所有日报，按周分组计算趋势。
+ * 可手动触发调用。
+ */
+export function generateMonthlyReport(year?: number, month?: number): MonthlyReport | null {
+  const now = new Date();
+  const targetYear = year || now.getFullYear();
+  const targetMonth = month || now.getMonth() + 1;
+
+  const daysInMonth = new Date(targetYear, targetMonth, 0).getDate();
+
+  // 获取全月日报
+  const allReports: DailyReport[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${targetYear}-${targetMonth.toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+    const report = getDailyReport(dateStr);
+    if (report) allReports.push(report);
+  }
+
+  if (allReports.length === 0) return null;
+
+  // 按 ISO 周分组
+  const weekGroups = new Map<string, DailyReport[]>();
+  for (const report of allReports) {
+    const [y, m, day] = report.date.split('-').map(Number);
+    const date = new Date(y, m - 1, day);
+    const wn = getISOWeekNumber(date);
+    const weekKey = `${y}-W${wn.toString().padStart(2, '0')}`;
+    if (!weekGroups.has(weekKey)) weekGroups.set(weekKey, []);
+    weekGroups.get(weekKey)!.push(report);
+  }
+
+  // 各周维度走势
+  const weeklyTrend = Array.from(weekGroups.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([weekId, reports]) => ({
+      weekId,
+      scores: calcDimensionAverages(reports),
+    }));
+
+  // 全月平均
+  const dimensionAverages = calcDimensionAverages(allReports);
+  const totalWorkMinutes = allReports.reduce((s, r) => s + r.totalWorkMinutes, 0);
+  const totalDeepWorkMinutes = allReports.reduce((s, r) => s + r.deepWorkMinutes, 0);
+
+  // 月度里程碑
+  const milestones: string[] = [];
+  const maxFlow = Math.max(...allReports.map(r => r.longestFlowMinutes));
+  if (maxFlow >= 90) milestones.push(`最长心流 ${maxFlow} 分钟`);
+  if (allReports.length >= 20) milestones.push(`记录了 ${allReports.length} 天的工作数据`);
+  const avgDeepRatio = totalWorkMinutes > 0 ? Math.round(totalDeepWorkMinutes / totalWorkMinutes * 100) : 0;
+  if (avgDeepRatio >= 40) milestones.push(`月均深度工作占比 ${avgDeepRatio}%`);
+
+  return {
+    monthId: `${targetYear}-${targetMonth.toString().padStart(2, '0')}`,
+    totalWorkMinutes,
+    totalDeepWorkMinutes,
+    dimensionAverages,
+    weeklyTrend,
+    milestones,
+    weekCount: weekGroups.size,
+  };
+}
+
+/** 从日报列表计算 5 维度平均分 */
+function calcDimensionAverages(reports: DailyReport[]): {
+  deepProductivity: number;
+  attentionHealth: number;
+  aiCollabEfficiency: number;
+  workPace: number;
+  communicationQuality: number;
+} {
+  const defaults = { deepProductivity: 5, attentionHealth: 5, aiCollabEfficiency: 5, workPace: 5, communicationQuality: 5 };
+  if (reports.length === 0) return defaults;
+
+  const sums = { deepProductivity: 0, attentionHealth: 0, aiCollabEfficiency: 0, workPace: 0, communicationQuality: 0 };
+  let count = 0;
+
+  for (const r of reports) {
+    if (r.dimensionScores) {
+      sums.deepProductivity += r.dimensionScores.deepProductivity.score;
+      sums.attentionHealth += r.dimensionScores.attentionHealth.score;
+      sums.aiCollabEfficiency += r.dimensionScores.aiCollabEfficiency.score;
+      sums.workPace += r.dimensionScores.workPace.score;
+      sums.communicationQuality += r.dimensionScores.communicationQuality.score;
+      count++;
+    }
+  }
+
+  if (count === 0) return defaults;
+
+  return {
+    deepProductivity: Math.round(sums.deepProductivity / count * 10) / 10,
+    attentionHealth: Math.round(sums.attentionHealth / count * 10) / 10,
+    aiCollabEfficiency: Math.round(sums.aiCollabEfficiency / count * 10) / 10,
+    workPace: Math.round(sums.workPace / count * 10) / 10,
+    communicationQuality: Math.round(sums.communicationQuality / count * 10) / 10,
+  };
+}
+
+/** 计算周环比 */
+function buildWeekComparison(
+  thisWeek: ReturnType<typeof calcDimensionAverages>,
+  lastWeek: ReturnType<typeof calcDimensionAverages>,
+): DimensionWeekComparison[] {
+  const dimensions: Array<{ key: keyof typeof thisWeek; label: string }> = [
+    { key: 'deepProductivity', label: '深度产出' },
+    { key: 'attentionHealth', label: '注意力健康' },
+    { key: 'aiCollabEfficiency', label: 'AI协作效能' },
+    { key: 'workPace', label: '工作节奏' },
+    { key: 'communicationQuality', label: '沟通协作' },
+  ];
+
+  return dimensions.map(d => {
+    const thisAvg = thisWeek[d.key];
+    const lastAvg = lastWeek[d.key];
+    const changePercent = lastAvg > 0 ? Math.round((thisAvg - lastAvg) / lastAvg * 100) : 0;
+    const trend: DimensionWeekComparison['trend'] =
+      changePercent >= 5 ? 'improved' : changePercent <= -5 ? 'declined' : 'stable';
+
+    return {
+      dimension: d.key,
+      dimensionLabel: d.label,
+      thisWeekAvg: thisAvg,
+      lastWeekAvg: lastAvg,
+      changePercent,
+      trend,
+    };
+  });
+}
+
+function formatWeekDate(date: Date): string {
+  return `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getDate().toString().padStart(2, '0')}`;
+}
+
+function getISOWeekNumber(date: Date): number {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
 }

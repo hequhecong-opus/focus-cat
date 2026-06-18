@@ -365,6 +365,8 @@ export interface SuggestionItem {
   action: string;
   reason: string;
   expectedEffect: string;
+  /** 可量化验证条件，次日日报自动校验落实情况（如"碎片指数<0.05"、"深度工作占比>40%"） */
+  verificationCondition?: string;
 }
 
 /** 维度评分（5 维度评价体系，每个维度独立打分） */
@@ -449,6 +451,8 @@ export interface AppSettings {
   advisorEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
+  /** 是否使用沉浸式 Overlay 提醒（Level 2+ 时弹出透明悬浮窗而非系统通知） */
+  useOverlayNotification: boolean;
 }
 
 /** IM 应用的 bundleId 列表 */
@@ -520,3 +524,78 @@ export const WORK_DOMAINS = [
   'yuque.com', 'npmjs.com', 'docker.com',
   'aws.amazon.com', 'cloud.google.com', 'azure.microsoft.com',
 ];
+
+// ===== 周报/月报 =====
+
+/** 5 维度周环比数据 */
+export interface DimensionWeekComparison {
+  dimension: string;
+  dimensionLabel: string;
+  thisWeekAvg: number;
+  lastWeekAvg: number;
+  /** 变化百分比（正数=提升，负数=下降） */
+  changePercent: number;
+  trend: 'improved' | 'declined' | 'stable';
+}
+
+/** 周报数据 */
+export interface WeeklyReport {
+  /** 周标识，如 "2026-W24" */
+  weekId: string;
+  /** 周起止日期 */
+  startDate: string;
+  endDate: string;
+  /** 本周总工作时长（分钟） */
+  totalWorkMinutes: number;
+  /** 本周总深度工作（分钟） */
+  totalDeepWorkMinutes: number;
+  /** 5 维度周平均分（雷达图数据） */
+  dimensionAverages: {
+    deepProductivity: number;
+    attentionHealth: number;
+    aiCollabEfficiency: number;
+    workPace: number;
+    communicationQuality: number;
+  };
+  /** 5 维度周环比 */
+  weekOverWeek: DimensionWeekComparison[];
+  /** 本周亮点（从日报中提炼） */
+  highlights: string[];
+  /** 本周改进机会 */
+  improvements: string[];
+  /** 包含的日报日期 */
+  dailyReportDates: string[];
+}
+
+/** 月报数据 */
+export interface MonthlyReport {
+  /** 月份标识，如 "2026-06" */
+  monthId: string;
+  /** 月度总工作时长 */
+  totalWorkMinutes: number;
+  /** 月度总深度工作 */
+  totalDeepWorkMinutes: number;
+  /** 5 维度月平均分 */
+  dimensionAverages: {
+    deepProductivity: number;
+    attentionHealth: number;
+    aiCollabEfficiency: number;
+    workPace: number;
+    communicationQuality: number;
+  };
+  /** 各周的 5 维度走势（供趋势图使用） */
+  weeklyTrend: Array<{
+    weekId: string;
+    scores: {
+      deepProductivity: number;
+      attentionHealth: number;
+      aiCollabEfficiency: number;
+      workPace: number;
+      communicationQuality: number;
+    };
+  }>;
+  /** 月度里程碑 */
+  milestones: string[];
+  /** 包含的周数 */
+  weekCount: number;
+}

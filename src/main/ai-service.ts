@@ -465,10 +465,14 @@ function buildDailyReportPrompt(input: DayAnalysisInput): string {
       prompt += `\n### ${report.date}\n`;
       prompt += `- 摘要：${report.narrative}\n`;
       if (report.structuredSuggestions && report.structuredSuggestions.length > 0) {
-        prompt += `- 历史建议：${report.structuredSuggestions.map(s => s.action).join('；')}\n`;
+        prompt += `- 历史建议：\n`;
+        for (const s of report.structuredSuggestions) {
+          const vc = s.verificationCondition ? ` [验证条件: ${s.verificationCondition}]` : '';
+          prompt += `  - ${s.action}${vc}\n`;
+        }
       }
     }
-    prompt += `\n请在 diagnosis 中说明历史建议是否已落实、今日是否改善。`;
+    prompt += `\n请在 diagnosis 中说明历史建议是否已落实、今日是否改善。对有 verificationCondition 的建议，用今日数据自动校验是否达标。`;
   }
 
   // ===== 分时段预分析摘要 =====
@@ -506,7 +510,7 @@ function buildDailyReportPrompt(input: DayAnalysisInput): string {
     { "problem": "...", "evidence": "...", "impact": "..." }
   ],
   "structuredSuggestions": [
-    { "action": "...", "reason": "...", "expectedEffect": "..." }
+    { "action": "...", "reason": "...", "expectedEffect": "...", "verificationCondition": "可量化验证条件（如碎片指数<0.05）" }
   ]
 }
 
@@ -516,7 +520,8 @@ function buildDailyReportPrompt(input: DayAnalysisInput): string {
 3. 禁止使用"App 切换总次数"作为诊断依据
 4. workTimeline ≤ 8 条；diagnosis 2-3 条；structuredSuggestions 2-3 条
 5. 所有内容基于数据说话，不要空泛
-6. 沟通协作分析仅基于结构化字段，不要揣测消息内容`;
+6. 沟通协作分析仅基于结构化字段，不要揣测消息内容
+7. 每条 structuredSuggestions 必须附带 verificationCondition（可量化的次日验证条件）`;
 
   return prompt;
 }
@@ -612,6 +617,7 @@ function generateFallbackReport(input: DayAnalysisInput): DailyReport {
       action: '深度工作时段开启 IM 静默模式（钉钉/微信免打扰）',
       reason: `碎片指数 ${semInter.fragmentationIndex.toFixed(3)} > 健康线 0.05`,
       expectedEffect: `预计减少约 ${Math.round(semInter.semanticInterruptions * 0.6)} 次语义打断`,
+      verificationCondition: '碎片指数<0.05',
     });
   }
 
@@ -628,6 +634,7 @@ function generateFallbackReport(input: DayAnalysisInput): DailyReport {
       action: '安排每日固定 2 小时无干扰深度工作时段',
       reason: `当前深度工作占比 ${Math.round(deepRatio * 100)}% < 40% 健康线`,
       expectedEffect: '预计深度工作占比提升至 50% 以上',
+      verificationCondition: '深度工作占比>=40%',
     });
   }
 
@@ -638,6 +645,7 @@ function generateFallbackReport(input: DayAnalysisInput): DailyReport {
       action: '将娱乐浏览控制在 20 分钟以内',
       reason: `今天娱乐浏览 ${input.browsingSummary.entertainmentMinutes} 分钟，超出合理范围`,
       expectedEffect: `预计回收 ${input.browsingSummary.entertainmentMinutes - 20} 分钟有效工作时间`,
+      verificationCondition: '娱乐浏览<=20分钟',
     });
   }
 

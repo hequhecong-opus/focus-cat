@@ -43,8 +43,22 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // AgentTask 天级别分析（每日产能饱和度）
   getAgentTaskDailyAnalysis: (days?: number) => ipcRenderer.invoke('agent-task:daily-analysis', days),
 
+  // 晨间规划
+  getYesterdaySuggestions: () => ipcRenderer.invoke('day-planning:yesterday-suggestions'),
+  saveDayGoals: (goals: string[]) => ipcRenderer.invoke('day-planning:save-goals', goals),
+
+  // 通用 invoke（供新页面使用）
+  invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args),
+
   // 导航事件监听
   onNavigate: (callback: (page: string) => void) => {
     ipcRenderer.on('navigate', (_event, page) => callback(page));
+  },
+
+  // Focus Session tick 监听
+  onSessionTick: (callback: (state: any) => void) => {
+    const handler = (_event: any, state: any) => callback(state);
+    ipcRenderer.on('focus-session:tick', handler);
+    return () => { ipcRenderer.removeListener('focus-session:tick', handler); };
   },
 });

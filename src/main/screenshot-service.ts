@@ -98,7 +98,7 @@ export class ScreenshotService extends EventEmitter {
     try {
       await sharp(screenshotPath)
         .resize(1280, 720, { fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 60 })
+        .jpeg({ quality: 80 })
         .toFile(compressedPath);
       this.deleteFile(screenshotPath);
     } catch (error) {

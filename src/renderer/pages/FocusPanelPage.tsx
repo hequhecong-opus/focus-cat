@@ -1,129 +1,279 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+
+interface FocusSessionState {
+  status: 'idle' | 'active' | 'paused' | 'break' | 'completed';
+  durationMinutes: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  goal: string;
+  startedAt: number | null;
+  distractionCount: number;
+}
+
+interface FocusSessionStats {
+  totalSessions: number;
+  totalMinutes: number;
+  longestSessionMinutes: number;
+  todayDeepWorkMinutes: number;
+}
 
 interface FlowInfo {
   state: string;
+  description: string;
   durationMinutes: number;
-  flowDurationMinutes: number;
-  flowDescription?: string;
 }
 
-interface AlertRecord {
-  timestamp: number;
-  message: string;
-  level: number;
-}
+type SessionPreset = { label: string; minutes: number; icon: string };
 
-const STATE_CONFIG: Record<string, { emoji: string; label: string; color: string; desc: string }> = {
-  idle: { emoji: '😴', label: '空闲', color: '#9e9e9e', desc: '随时准备好，等你开始' },
-  warming_up: { emoji: '🐱', label: '热身中', color: '#ff9800', desc: '正在进入状态，保持住' },
-  in_flow: { emoji: '😼', label: '心流中', color: '#4caf50', desc: '高效专注中，不打扰你' },
-  distracted: { emoji: '😿', label: '走神了', color: '#f44336', desc: '注意力跑远了，拉回来' },
-  recovering: { emoji: '🙀', label: '恢复中', color: '#ff9800', desc: '重新找回节奏，别急' },
-};
+const PRESETS: SessionPreset[] = [
+  { label: '短冲刺', minutes: 25, icon: '⚡' },
+  { label: '深度', minutes: 50, icon: '🎯' },
+  { label: '马拉松', minutes: 90, icon: '🏔' },
+];
 
 export function FocusPanelPage() {
-  const [flow, setFlow] = useState<FlowInfo>({ state: 'idle', durationMinutes: 0, flowDurationMinutes: 0 });
-  const [stats, setStats] = useState({ insightCount: 0, focusMinutes: 0, topActivity: null as string | null });
-  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
+  const [session, setSession] = useState<FocusSessionState>({
+    status: 'idle', durationMinutes: 0, elapsedSeconds: 0,
+    remainingSeconds: 0, goal: '', startedAt: null, distractionCount: 0,
+  });
+  const [stats, setStats] = useState<FocusSessionStats>({
+    totalSessions: 0, totalMinutes: 0, longestSessionMinutes: 0, todayDeepWorkMinutes: 0,
+  });
+  const [flowInfo, setFlowInfo] = useState<FlowInfo>({ state: 'idle', description: '', durationMinutes: 0 });
+  const [goalInput, setGoalInput] = useState('');
+  const [showGoalInput, setShowGoalInput] = useState(false);
+  const ringRef = useRef<SVGCircleElement>(null);
 
-  const loadData = useCallback(async () => {
-    const [flowResult, alertsResult] = await Promise.all([
-      window.focusCatApi.getFlowState(),
-      window.focusCatApi.getTodayAlerts(),
-    ]);
-    setFlow(flowResult);
-    setAlerts(alertsResult);
+  // Load session state and stats
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        const state = await window.focusCatApi.invoke('focus-session:get-state');
+        if (state) setSession(state);
+        const s = await window.focusCatApi.invoke('focus-session:get-stats');
+        if (s) setStats(s);
+        const flow = await window.focusCatApi.invoke('flow:get-info');
+        if (flow) setFlowInfo(flow);
+      } catch (e) { /* ignore on first load */ }
+    };
+    loadData();
 
-    const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
-    const statsResult = await window.focusCatApi.getTodayStats(todayStart.getTime(), todayEnd.getTime());
-    setStats(statsResult);
+    // Listen for session tick updates
+    const cleanup = window.focusCatApi.onSessionTick?.((state: FocusSessionState) => {
+      setSession(state);
+    });
+
+    // Periodic stats refresh
+    const statsInterval = setInterval(async () => {
+      try {
+        const s = await window.focusCatApi.invoke('focus-session:get-stats');
+        if (s) setStats(s);
+        const flow = await window.focusCatApi.invoke('flow:get-info');
+        if (flow) setFlowInfo(flow);
+      } catch { /* ignore */ }
+    }, 10000);
+
+    return () => { cleanup?.(); clearInterval(statsInterval); };
   }, []);
 
-  useEffect(() => {
-    loadData();
-    const timer = setInterval(loadData, 3000);
-    return () => clearInterval(timer);
-  }, [loadData]);
+  const startSession = useCallback(async (minutes: number) => {
+    try {
+      await window.focusCatApi.invoke('focus-session:start', { durationMinutes: minutes, goal: goalInput || undefined });
+      setGoalInput('');
+      setShowGoalInput(false);
+    } catch (e) { console.error('Failed to start session:', e); }
+  }, [goalInput]);
 
-  const config = STATE_CONFIG[flow.state] || STATE_CONFIG.idle;
-  const sessionMinutes = flow.state === 'in_flow' ? flow.flowDurationMinutes : flow.durationMinutes;
+  const endSession = useCallback(async () => {
+    try { await window.focusCatApi.invoke('focus-session:end'); } catch { /* ignore */ }
+  }, []);
+
+  const pauseSession = useCallback(async () => {
+    try { await window.focusCatApi.invoke('focus-session:pause'); } catch { /* ignore */ }
+  }, []);
+
+  const resumeSession = useCallback(async () => {
+    try { await window.focusCatApi.invoke('focus-session:resume'); } catch { /* ignore */ }
+  }, []);
+
+  // Format seconds to MM:SS or HH:MM:SS
+  const formatTime = (seconds: number): string => {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const formatMinutes = (minutes: number): string => {
+    if (minutes >= 60) {
+      const h = Math.floor(minutes / 60);
+      const m = minutes % 60;
+      return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    }
+    return `${minutes}m`;
+  };
+
+  // Progress for ring (0 to 1)
+  const progress = session.status === 'active' || session.status === 'paused'
+    ? session.elapsedSeconds / (session.durationMinutes * 60)
+    : 0;
+
+  const ringRadius = 90;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - progress);
+
+  // Determine visual state class
+  const sessionClass = session.status === 'active' ? 'session-active'
+    : session.status === 'paused' ? 'session-active'
+    : session.status === 'break' ? 'session-break'
+    : 'session-idle';
+
+  // Flow state display
+  const flowStateLabels: Record<string, { label: string; color: string }> = {
+    idle: { label: '空闲', color: 'var(--fc-text-tertiary)' },
+    warming_up: { label: '热身中', color: 'var(--fc-brand-accent)' },
+    in_flow: { label: '心流中', color: 'var(--fc-brand-primary)' },
+    distracted: { label: '被打断', color: 'var(--fc-danger)' },
+    recovering: { label: '恢复中', color: 'var(--fc-brand-secondary)' },
+  };
+  const flowDisplay = flowStateLabels[flowInfo.state] || flowStateLabels.idle;
 
   return (
-    <div>
-      <h1 className="page-title">专注面板</h1>
-      <p className="page-subtitle">此刻的专注，都会被记住</p>
+    <div className="focus-panel animate-fade-in">
+      {/* Header */}
+      <div className="page-header">
+        <h1 className="page-title">当下</h1>
+        <p className="page-subtitle">
+          {session.status === 'active' ? '专注守护中' :
+           session.status === 'paused' ? '已暂停' :
+           '准备好开始下一段专注了吗？'}
+        </p>
+      </div>
 
-      <div className="focus-hero" style={{ borderLeftColor: config.color }}>
-        <div className="focus-hero-left">
-          <div className="focus-emoji">{config.emoji}</div>
-        </div>
-        <div className="focus-hero-right">
-          <div className="focus-state-label" style={{ color: config.color }}>{config.label}</div>
-          <div className="focus-state-desc">
-            {flow.flowDescription && (flow.state === 'in_flow' || flow.state === 'recovering')
-              ? flow.flowDescription
-              : config.desc}
+      {/* Main Focus Ring */}
+      <div className={`focus-ring-container ${sessionClass}`} style={{ display: 'flex', justifyContent: 'center', marginBottom: 'var(--fc-space-10)' }}>
+        <div className="focus-ring" style={{ width: 240, height: 240 }}>
+          <svg width="240" height="240" viewBox="0 0 240 240">
+            <circle className="focus-ring-track" cx="120" cy="120" r={ringRadius} />
+            <circle
+              ref={ringRef}
+              className="focus-ring-progress"
+              cx="120" cy="120" r={ringRadius}
+              strokeDasharray={ringCircumference}
+              strokeDashoffset={ringOffset}
+            />
+          </svg>
+          <div className="focus-ring-content">
+            {session.status === 'active' || session.status === 'paused' ? (
+              <>
+                <span className="focus-ring-time">{formatTime(session.remainingSeconds)}</span>
+                <span className="focus-ring-label">
+                  {session.status === 'paused' ? '已暂停' : '剩余时间'}
+                </span>
+                {session.goal && (
+                  <span style={{ fontSize: 'var(--fc-text-xs)', color: 'var(--fc-text-tertiary)', marginTop: 4, maxWidth: 140, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {session.goal}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="cat-character cat-breathe" style={{ fontSize: 48 }}>
+                  {flowInfo.state === 'in_flow' ? '😸' : flowInfo.state === 'distracted' ? '🙀' : '😺'}
+                </div>
+                <span className="focus-ring-label" style={{ color: flowDisplay.color }}>
+                  {flowDisplay.label}
+                  {flowInfo.state === 'in_flow' && flowInfo.durationMinutes > 0 && ` ${flowInfo.durationMinutes}m`}
+                </span>
+              </>
+            )}
           </div>
-          <div className="focus-timer">{fmtDuration(sessionMinutes)}</div>
-          <div className="focus-timer-label">{flow.state === 'in_flow' ? '本次心流时长' : '当前状态持续'}</div>
         </div>
       </div>
 
-      <div className="stats-row">
-        <div className="stat-item">
-          <div className="stat-value">{fmtHours(stats.focusMinutes)}</div>
-          <div className="stat-label">今日专注</div>
+      {/* Session Controls */}
+      {session.status === 'active' || session.status === 'paused' ? (
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--fc-space-4)', marginBottom: 'var(--fc-space-10)' }}>
+          {session.status === 'active' ? (
+            <button className="btn btn-secondary btn-lg" onClick={pauseSession}>暂停</button>
+          ) : (
+            <button className="btn btn-primary btn-lg" onClick={resumeSession}>继续</button>
+          )}
+          <button className="btn btn-ghost btn-lg" onClick={endSession}>结束</button>
         </div>
-        <div className="stat-item">
-          <div className="stat-value">{stats.insightCount}</div>
-          <div className="stat-label">记录条数</div>
-        </div>
-        <div className="stat-item">
-          <div className="stat-value">{activityLabel(stats.topActivity)}</div>
-          <div className="stat-label">主要工作</div>
-        </div>
-        <div className="stat-item">
-          <div className="stat-value">{alerts.length}</div>
-          <div className="stat-label">今日提醒</div>
-        </div>
-      </div>
+      ) : (
+        <div className="animate-slide-up" style={{ animationDelay: '100ms' }}>
+          {/* Goal input */}
+          {showGoalInput && (
+            <div style={{ marginBottom: 'var(--fc-space-4)', maxWidth: 360, margin: '0 auto var(--fc-space-4) auto' }}>
+              <input
+                className="input"
+                placeholder="这段时间要做什么？（可选）"
+                value={goalInput}
+                onChange={e => setGoalInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Escape') setShowGoalInput(false); }}
+                autoFocus
+              />
+            </div>
+          )}
 
-      <div className="alert-section">
-        <h3 className="section-title">今日提醒</h3>
-        {alerts.length === 0 ? (
-          <div className="alert-empty">今天还没有提醒，继续保持 ✨</div>
-        ) : (
-          <div className="alert-list">
-            {[...alerts].reverse().map((alert, i) => (
-              <div className="alert-item" key={i}>
-                <div className="alert-time">{fmtTime(alert.timestamp)}</div>
-                <div className="alert-message">{alert.message}</div>
-              </div>
+          {/* Preset buttons */}
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--fc-space-3)', marginBottom: 'var(--fc-space-4)' }}>
+            {PRESETS.map(preset => (
+              <button
+                key={preset.minutes}
+                className="quick-action-btn"
+                onClick={() => startSession(preset.minutes)}
+                style={{ minWidth: 100 }}
+              >
+                <span className="quick-action-icon">{preset.icon}</span>
+                <span>{preset.label}</span>
+                <span style={{ fontSize: 'var(--fc-text-xs)', color: 'var(--fc-text-tertiary)' }}>{preset.minutes}min</span>
+              </button>
             ))}
           </div>
-        )}
+
+          {/* Goal toggle */}
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--fc-space-3)', alignItems: 'center' }}>
+            {!showGoalInput && (
+              <button className="btn btn-ghost" onClick={() => setShowGoalInput(true)}>
+                + 设定目标
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Today's Stats */}
+      <div className="divider" />
+      <div className="stats-row stagger" style={{ justifyContent: 'center' }}>
+        <div className="stat-item animate-fade-in">
+          <span className="stat-value stat-value-glow">{formatMinutes(stats.totalMinutes)}</span>
+          <span className="stat-label">今日专注</span>
+        </div>
+        <div className="stat-item animate-fade-in">
+          <span className="stat-value">{stats.totalSessions}</span>
+          <span className="stat-label">完成次数</span>
+        </div>
+        <div className="stat-item animate-fade-in">
+          <span className="stat-value">{formatMinutes(stats.longestSessionMinutes)}</span>
+          <span className="stat-label">最长一次</span>
+        </div>
+        <div className="stat-item animate-fade-in">
+          <span className="stat-value">{session.distractionCount}</span>
+          <span className="stat-label">被打断</span>
+        </div>
       </div>
+
+      {/* Flow Description */}
+      {flowInfo.state === 'in_flow' && flowInfo.description && (
+        <div style={{ textAlign: 'center', marginTop: 'var(--fc-space-4)' }}>
+          <span className="tag tag-success">
+            🎯 {flowInfo.description}
+          </span>
+        </div>
+      )}
     </div>
   );
-}
-
-function fmtDuration(minutes: number): string {
-  if (minutes < 1) return '< 1 分钟';
-  if (minutes < 60) return `${Math.round(minutes)} 分钟`;
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return m > 0 ? `${h}h ${m}m` : `${h}h`;
-}
-
-function fmtHours(m: number): string { return `${(m / 60).toFixed(1)}h`; }
-
-function fmtTime(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
-}
-
-function activityLabel(a: string | null): string {
-  const m: Record<string, string> = { coding: '开发', ai_collab: 'AI 协作', browsing: '浏览', chatting: '沟通', designing: '设计', reading_docs: '阅读', debugging: '调试', meeting: '会议', idle: '空闲', entertainment: '娱乐', unknown: '--' };
-  return a ? m[a] || a : '--';
 }

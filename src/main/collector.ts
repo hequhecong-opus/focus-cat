@@ -4,6 +4,7 @@ import { CatAdvisor } from './cat-advisor';
 import { ScreenshotService } from './screenshot-service';
 import { AgentTaskMonitor } from './agent-task-monitor';
 import { FridayBridge } from './friday-bridge';
+import { ReportScheduler } from './report-scheduler';
 import { evaluateFlowState } from './ai-service';
 // import { GitTracker } from './git-tracker';
 import {
@@ -30,10 +31,15 @@ export class Collector {
   private screenshotService: ScreenshotService;
   private taskMonitor: AgentTaskMonitor;
   private fridayBridge: FridayBridge | null = null;
+  private reportScheduler: ReportScheduler | null = null;
   // private gitTracker: GitTracker;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private tickCount: number = 0;
   private onAlert: ((alert: CatAlert) => void) | null = null;
+  /** 今日目标（晨间规划设定，供猫咪基于目标主动提醒） */
+  private dayGoals: string[] = [];
+  /** Overlay 通知开关 */
+  private overlayNotificationEnabled: boolean = true;
 
   constructor(fridayBridge?: FridayBridge) {
     this.helperBridge = new HelperBridge();
@@ -64,6 +70,43 @@ export class Collector {
 
   setAlertHandler(handler: (alert: CatAlert) => void): void {
     this.onAlert = handler;
+  }
+
+  /** 注入 ReportScheduler 以便转发 idle 信号 */
+  setReportScheduler(scheduler: ReportScheduler): void {
+    this.reportScheduler = scheduler;
+  }
+
+  /** 设置今日目标（晨间规划） */
+  setDayGoals(goals: string[]): void {
+    this.dayGoals = goals;
+  }
+
+  /** 获取今日目标 */
+  getDayGoals(): string[] {
+    return this.dayGoals;
+  }
+
+  /** 设置 Overlay 通知开关 */
+  setOverlayNotificationEnabled(enabled: boolean): void {
+    this.overlayNotificationEnabled = enabled;
+  }
+
+  /** 获取 Overlay 通知开关状态 */
+  getOverlayNotificationEnabled(): boolean {
+    return this.overlayNotificationEnabled;
+  }
+
+  /** 触发测试 alert（供调试用） */
+  emitTestAlert(): void {
+    if (this.onAlert) {
+      this.onAlert({
+        level: 2,
+        message: '你已经连续工作 45 分钟了喵~ 站起来活动一下吧！',
+        emoji: '🐱',
+        timestamp: Date.now(),
+      });
+    }
   }
 
   async start(): Promise<void> {
@@ -128,6 +171,10 @@ export class Collector {
       insertSystemEvent(event.timestamp, event.idleSeconds, event.screenCount, event.batteryLevel, event.isCharging, event.micInUse);
       this.screenshotService.setIdleSeconds(event.idleSeconds);
       this.advisor.onSystemState(event.idleSeconds, event.batteryLevel, event.isCharging, event.micInUse);
+      // 转发 idle 信号给日报调度器（动态触发）
+      if (this.reportScheduler) {
+        this.reportScheduler.updateIdleSeconds(event.idleSeconds);
+      }
     });
 
     this.helperBridge.on('screen_lock', (event: ScreenLockEvent) => {

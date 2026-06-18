@@ -63,6 +63,8 @@ export class FlowStateMachine extends EventEmitter {
   private isEvaluating: boolean = false;
   /** tick 已触发评估但尚未完成，阻止重复触发 */
   private pendingFlowEntry: boolean = false;
+  /** debounce 计数器：连续满足心流进入条件的 tick 次数（需 >= 2 才触发 LLM） */
+  private flowEntryDebounceCount: number = 0;
 
   getState(): FlowState {
     return this.currentState;
@@ -185,7 +187,14 @@ export class FlowStateMachine extends EventEmitter {
     switch (this.currentState) {
       case 'warming_up':
         if (durationSec >= CONFIG.flowEntryThresholdSec && !this.pendingFlowEntry) {
-          this.requestFlowEntryEval('持续深度工作达到阈值');
+          // Debounce: require consecutive 2 ticks satisfying condition to avoid false positives
+          this.flowEntryDebounceCount++;
+          if (this.flowEntryDebounceCount >= 2) {
+            this.requestFlowEntryEval('持续深度工作达到阈值');
+          }
+        } else if (durationSec < CONFIG.flowEntryThresholdSec) {
+          // Reset debounce if condition no longer met
+          this.flowEntryDebounceCount = 0;
         }
         break;
 
@@ -358,6 +367,7 @@ export class FlowStateMachine extends EventEmitter {
     this.currentState = newState;
     this.stateEnteredAt = Date.now();
     this.pendingFlowEntry = false; // 状态已变，重置评估锁
+    this.flowEntryDebounceCount = 0; // 重置 debounce 计数
 
     const change: FlowStateChange = {
       previousState,

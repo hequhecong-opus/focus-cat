@@ -550,3 +550,99 @@ export function closeDatabase(): void {
     database = null;
   }
 }
+
+// ===== 数据清理策略 =====
+
+/** 聚合归档表 schema（首次调用时创建） */
+function ensureArchiveTables(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS archived_daily_stats (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL UNIQUE,
+      window_event_count INTEGER NOT NULL DEFAULT 0,
+      keyboard_event_count INTEGER NOT NULL DEFAULT 0,
+      mouse_event_count INTEGER NOT NULL DEFAULT 0,
+      total_key_count INTEGER NOT NULL DEFAULT 0,
+      total_click_count INTEGER NOT NULL DEFAULT 0,
+      total_move_pixels INTEGER NOT NULL DEFAULT 0,
+      active_minutes INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+  `);
+}
+
+/**
+ * 对超过 30 天的高频原始事件进行聚合归档 + 清理。
+ * 聚合维度：按天统计 window_events / keyboard_events / mouse_events 的核心指标
+ * 清理：删除已聚合的原始行
+ * 保留：daily_reports / screenshot_insights / flow_sessions / git_snapshots（不清理）
+ *
+ * 幂等：已归档日期不会重复处理（archived_daily_stats.date UNIQUE）
+ */
+export function runDataCleanup(): { archivedDays: number; deletedRows: number } {
+  const db = getDatabase();
+  ensureArchiveTables(db);
+
+  const cutoffTs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  let archivedDays = 0;
+  let deletedRows = 0;
+
+  // 查找需要归档的日期（有 window_events 且早于 30 天前）
+  const dates = db.prepare(`
+    SELECT DISTINCT strftime('%Y-%m-%d', timestamp/1000, 'unixepoch', 'localtime') as date
+    FROM window_events
+    WHERE timestamp < ?
+    ORDER BY date ASC
+  `).pluck().all(cutoffTs) as string[];
+
+  for (const dateStr of dates) {
+    // 检查是否已归档
+    const existing = db.prepare('SELECT 1 FROM archived_daily_stats WHERE date = ?').get(dateStr);
+    if (existing) continue;
+
+    // 计算当天时间范围
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const dayStart = new Date(year, month - 1, day).getTime();
+    const dayEnd = dayStart + 24 * 60 * 60 * 1000;
+
+    // 聚合各表指标
+    const windowCount = (db.prepare(
+      'SELECT COUNT(*) FROM window_events WHERE timestamp >= ? AND timestamp < ?'
+    ).pluck().get(dayStart, dayEnd) as number) || 0;
+
+    const keyboardStats = db.prepare(
+      'SELECT COUNT(*) as cnt, COALESCE(SUM(key_count), 0) as total_keys FROM keyboard_events WHERE timestamp >= ? AND timestamp < ?'
+    ).get(dayStart, dayEnd) as { cnt: number; total_keys: number };
+
+    const mouseStats = db.prepare(
+      'SELECT COUNT(*) as cnt, COALESCE(SUM(click_count), 0) as total_clicks, COALESCE(SUM(move_pixels), 0) as total_pixels FROM mouse_events WHERE timestamp >= ? AND timestamp < ?'
+    ).get(dayStart, dayEnd) as { cnt: number; total_clicks: number; total_pixels: number };
+
+    const activeMin = calcActiveMinutes(db, dayStart, dayEnd);
+
+    // 写入归档表
+    db.prepare(`
+      INSERT OR IGNORE INTO archived_daily_stats
+        (date, window_event_count, keyboard_event_count, mouse_event_count, total_key_count, total_click_count, total_move_pixels, active_minutes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      dateStr, windowCount, keyboardStats.cnt, mouseStats.cnt,
+      keyboardStats.total_keys, mouseStats.total_clicks, mouseStats.total_pixels,
+      activeMin, Date.now()
+    );
+
+    // 删除已归档的原始数据
+    const r1 = db.prepare('DELETE FROM window_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+    const r2 = db.prepare('DELETE FROM keyboard_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+    const r3 = db.prepare('DELETE FROM mouse_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+
+    deletedRows += r1.changes + r2.changes + r3.changes;
+    archivedDays++;
+  }
+
+  if (archivedDays > 0) {
+    console.log(`[Database] Data cleanup: archived ${archivedDays} days, deleted ${deletedRows} raw rows`);
+  }
+
+  return { archivedDays, deletedRows };
+}

@@ -9,10 +9,15 @@ import {
 } from '../shared/types';
 import { classifyAgentTasks } from './ai-service';
 
-/** 任务卡死阈值（毫秒）：运作中超过 2 小时视为异常 */
-const STUCK_THRESHOLD_MS = 2 * 60 * 60 * 1000;
-/** 同一异常最小通知间隔（毫秒） */
-const ALERT_COOLDOWN_MS = 30 * 60 * 1000;
+/** 任务卡死阈值（毫秒）：最后一次活动（checkpoint/文件修改）超过此时间才视为 stuck */
+const STUCK_INACTIVITY_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+/** stuck 告警初始冷却间隔（毫秒） */
+const ALERT_COOLDOWN_BASE_MS = 30 * 60 * 1000;
+/** stuck 告警最大冷却间隔（指数退避上限） */
+const ALERT_COOLDOWN_MAX_MS = 8 * 60 * 60 * 1000;
+/** 夜间免打扰时段（本地时间小时数） */
+const QUIET_HOURS_START = 23;
+const QUIET_HOURS_END = 8;
 
 /**
  * AgentTask 监控器
@@ -23,6 +28,8 @@ export class AgentTaskMonitor {
   private taskDir: string;
   /** 上次通知记录：taskId+type → timestamp */
   private lastAlerted: Map<string, number> = new Map();
+  /** 告警次数记录：taskId+type → count（用于指数退避） */
+  private alertCount: Map<string, number> = new Map();
   /** 上次扫描到的任务状态快照（用于检测状态变更） */
   private previousStatuses: Map<string, string> = new Map();
   private onAnomaly: ((anomaly: AgentTaskAnomaly) => void) | null = null;
@@ -42,6 +49,34 @@ export class AgentTaskMonitor {
   /** 设置任务完成回调 */
   setCompletionHandler(handler: (task: AgentTaskEntry) => void): void {
     this.onTaskCompleted = handler;
+  }
+
+  /**
+   * 获取任务的"最后活跃时间"
+   * 综合考虑：checkpoint 最新时间戳 > 文件 mtime > startTime
+   */
+  private getLastActivityTime(task: AgentTaskEntry): number {
+    const startMs = this.parseTimeToMs(task.startTime);
+    let lastActive = startMs;
+
+    // 1. 检查 checkpoint 最新时间戳
+    const checkpoint = this.getLastCheckpoint(task.taskFilePath);
+    if (checkpoint) {
+      const cpMs = this.parseTimeToMs(checkpoint.timestamp);
+      if (cpMs > lastActive) lastActive = cpMs;
+    }
+
+    // 2. 检查任务文件的 mtime（文件最后修改时间）
+    try {
+      const fullPath = path.join(this.taskDir, task.taskFilePath);
+      if (fs.existsSync(fullPath)) {
+        const stat = fs.statSync(fullPath);
+        const mtimeMs = stat.mtimeMs;
+        if (mtimeMs > lastActive) lastActive = mtimeMs;
+      }
+    } catch { /* ignore */ }
+
+    return lastActive;
   }
 
   /** 执行一轮巡检：扫描 → 检测异常 → 检测状态变更 → 通知 */
@@ -91,16 +126,24 @@ export class AgentTaskMonitor {
     for (const task of tasks) {
       if (task.status === '运作中') {
         const startMs = this.parseTimeToMs(task.startTime);
-        if (startMs > 0 && now - startMs > STUCK_THRESHOLD_MS) {
+        if (startMs <= 0) continue;
+
+        // 判断"最后活跃时间"：取 checkpoint 时间戳和文件 mtime 中更新的那个
+        const lastActivity = this.getLastActivityTime(task);
+        const inactiveMs = now - lastActivity;
+
+        // 只有当最后活跃时间超过阈值才视为 stuck（而非从 startTime 算）
+        if (inactiveMs > STUCK_INACTIVITY_THRESHOLD_MS) {
           const checkpoint = this.getLastCheckpoint(task.taskFilePath);
           const durationMinutes = Math.round((now - startMs) / 60000);
+          const inactiveMinutes = Math.round(inactiveMs / 60000);
           anomalies.push({
             taskId: task.taskId,
             summary: task.summary,
             type: 'stuck',
             detail: checkpoint
-              ? `最后checkpoint: "${checkpoint.description}", next: "${checkpoint.nextAction}"`
-              : '无checkpoint记录',
+              ? `最后活跃 ${inactiveMinutes}分钟前, checkpoint: "${checkpoint.description}", next: "${checkpoint.nextAction}"`
+              : `无checkpoint记录，已不活跃 ${inactiveMinutes} 分钟`,
             durationMinutes,
           });
         }
@@ -373,6 +416,9 @@ export class AgentTaskMonitor {
     for (const task of tasks) {
       const previousStatus = this.previousStatuses.get(task.taskId);
       if (previousStatus && previousStatus !== task.status) {
+        // 状态变更时清除该任务的告警退避计数
+        this.clearAlertState(task.taskId);
+
         if (task.status === '运行成功' || task.status === '部分成功') {
           if (this.onTaskCompleted) {
             this.onTaskCompleted(task);
@@ -383,18 +429,43 @@ export class AgentTaskMonitor {
     }
   }
 
-  /** 判断是否应该发出通知（去重） */
+  /** 清除某任务的告警状态（状态变更后重置退避） */
+  private clearAlertState(taskId: string): void {
+    for (const suffix of ['stuck', 'failed', 'waiting_decision']) {
+      const key = `${taskId}:${suffix}`;
+      this.lastAlerted.delete(key);
+      this.alertCount.delete(key);
+    }
+  }
+
+  /** 判断是否应该发出通知（指数退避 + 夜间免打扰） */
   private shouldAlert(anomaly: AgentTaskAnomaly): boolean {
+    // 夜间免打扰：stuck 类型在安静时段不告警
+    if (anomaly.type === 'stuck') {
+      const hour = new Date().getHours();
+      if (hour >= QUIET_HOURS_START || hour < QUIET_HOURS_END) {
+        return false;
+      }
+    }
+
     const key = `${anomaly.taskId}:${anomaly.type}`;
     const lastTime = this.lastAlerted.get(key);
     if (!lastTime) return true;
-    return Date.now() - lastTime >= ALERT_COOLDOWN_MS;
+
+    // 指数退避：第 N 次告警后，冷却时间 = base * 2^(N-1)，最大 8 小时
+    const count = this.alertCount.get(key) || 0;
+    const cooldown = Math.min(
+      ALERT_COOLDOWN_BASE_MS * Math.pow(2, count),
+      ALERT_COOLDOWN_MAX_MS
+    );
+    return Date.now() - lastTime >= cooldown;
   }
 
   /** 记录已通知 */
   private markAlerted(anomaly: AgentTaskAnomaly): void {
     const key = `${anomaly.taskId}:${anomaly.type}`;
     this.lastAlerted.set(key, Date.now());
+    this.alertCount.set(key, (this.alertCount.get(key) || 0) + 1);
   }
 
   /** 解析时间字符串为毫秒时间戳 */

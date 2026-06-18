@@ -1,5 +1,15 @@
 import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, DailyTaskAnalysis } from '../shared/types';
 
+interface FocusSessionState {
+  status: 'idle' | 'active' | 'paused' | 'break' | 'completed';
+  durationMinutes: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  goal: string;
+  startedAt: number | null;
+  distractionCount: number;
+}
+
 interface FocusCatApi {
   openExternal: (url: string) => Promise<boolean>;
   getApiKey: () => Promise<string | null>;
@@ -19,7 +29,11 @@ interface FocusCatApi {
   getAgentTaskSummary: () => Promise<AgentTaskSummary>;
   getAgentTaskAnalysis: () => Promise<AgentTaskAnalysis>;
   getAgentTaskDailyAnalysis: (days?: number) => Promise<DailyTaskAnalysis>;
+  getYesterdaySuggestions: () => Promise<Array<{ action: string; reason: string; expectedEffect: string; verificationCondition?: string }>>;
+  saveDayGoals: (goals: string[]) => Promise<boolean>;
+  invoke: (channel: string, ...args: any[]) => Promise<any>;
   onNavigate: (callback: (page: string) => void) => void;
+  onSessionTick?: (callback: (state: FocusSessionState) => void) => (() => void) | undefined;
 }
 
 declare global {

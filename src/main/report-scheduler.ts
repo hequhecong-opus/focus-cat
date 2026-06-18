@@ -9,6 +9,7 @@ import {
   WorkModeStats, APP_CATEGORY, WorkMode, ScreenshotInsight,
   ENTERTAINMENT_DOMAINS, IM_BUNDLE_IDS, DEEP_WORK_BUNDLE_IDS, DailyReport,
   WeeklyReport, MonthlyReport, DimensionWeekComparison,
+  BROWSER_BUNDLE_IDS, DEEP_WORK_DOMAINS,
 } from '../shared/types';
 import { AgentTaskMonitor } from './agent-task-monitor';
 
@@ -134,13 +135,13 @@ export class ReportScheduler {
       return;
     }
 
-    const modeStats = calculateModeStats(windowEvents, screenshotInsights);
+    const modeStats = calculateModeStats(windowEvents, screenshotInsights, browserUrlEvents);
     const totalWorkMinutes = modeStats.reduce((sum, s) => sum + s.durationMinutes, 0);
     const deepWorkMinutes = modeStats
       .filter(s => s.mode === 'deep_work')
       .reduce((sum, s) => sum + s.durationMinutes, 0);
 
-    const flowSessions = calculateFlowSessions(windowEvents, keyboardEvents);
+    const flowSessions = calculateFlowSessions(windowEvents, keyboardEvents, browserUrlEvents);
     const longestFlowMinutes = flowSessions.length > 0
       ? Math.max(...flowSessions.map(s => s.durationMinutes))
       : 0;
@@ -260,6 +261,7 @@ export class ReportScheduler {
 function calculateModeStats(
   windowEvents: Array<{ timestamp: number; app_name: string; bundle_id: string }>,
   _screenshotInsights: ScreenshotInsight[] = [],
+  browserUrlEvents: Array<{ timestamp: number; url: string; domain: string }> = [],
 ): WorkModeStats[] {
   const durations: Record<WorkMode, number> = {
     deep_work: 0,
@@ -269,6 +271,9 @@ function calculateModeStats(
     low_efficiency: 0,
   };
 
+  const browserBundleIdSet = new Set(BROWSER_BUNDLE_IDS);
+  const deepWorkDomainSet = new Set(DEEP_WORK_DOMAINS);
+
   for (let i = 0; i < windowEvents.length - 1; i++) {
     const event = windowEvents[i];
     const nextEvent = windowEvents[i + 1];
@@ -277,7 +282,17 @@ function calculateModeStats(
     // 忽略超过 30 分钟的间隔（可能是离开电脑）
     if (durationMs > 30 * 60 * 1000) continue;
 
-    const mode = APP_CATEGORY[event.bundle_id] || 'shallow_work';
+    let mode: WorkMode;
+
+    if (APP_CATEGORY[event.bundle_id]) {
+      mode = APP_CATEGORY[event.bundle_id];
+    } else if (browserBundleIdSet.has(event.bundle_id)) {
+      // 浏览器：通过最近的 URL 事件判断是否为深度工作域名
+      mode = resolveBrowserWorkMode(event.timestamp, nextEvent.timestamp, browserUrlEvents, deepWorkDomainSet);
+    } else {
+      mode = 'shallow_work';
+    }
+
     durations[mode] += durationMs;
   }
 
@@ -299,15 +314,52 @@ function calculateModeStats(
     .sort((a, b) => b.durationMinutes - a.durationMinutes);
 }
 
+/**
+ * 根据浏览器 URL 事件判断某段浏览器使用时间的工作模式。
+ * 如果该时间段内的最近 URL 属于深度工作域名，则归类为 deep_work。
+ */
+function resolveBrowserWorkMode(
+  startTs: number,
+  endTs: number,
+  browserUrlEvents: Array<{ timestamp: number; url: string; domain: string }>,
+  deepWorkDomainSet: Set<string>,
+): WorkMode {
+  // 找到该时间窗口内或之前最近的浏览器 URL 事件
+  let latestUrl: { domain: string } | null = null;
+  for (const urlEvent of browserUrlEvents) {
+    if (urlEvent.timestamp <= endTs) {
+      if (urlEvent.timestamp >= startTs || !latestUrl) {
+        latestUrl = urlEvent;
+      }
+    }
+    if (urlEvent.timestamp > endTs) break;
+  }
+
+  if (latestUrl) {
+    // 检查域名是否匹配深度工作域名列表（支持子域名匹配）
+    for (const deepDomain of deepWorkDomainSet) {
+      if (latestUrl.domain === deepDomain || latestUrl.domain.endsWith('.' + deepDomain)) {
+        return 'deep_work';
+      }
+    }
+  }
+
+  return 'shallow_work';
+}
+
 /** 识别心流时段 */
 function calculateFlowSessions(
   windowEvents: Array<{ timestamp: number; bundle_id: string }>,
-  keyboardEvents: Array<{ timestamp: number; key_count: number }>
+  keyboardEvents: Array<{ timestamp: number; key_count: number }>,
+  browserUrlEvents: Array<{ timestamp: number; url: string; domain: string }> = [],
 ): Array<{ startTime: number; endTime: number; durationMinutes: number }> {
   const sessions: Array<{ startTime: number; endTime: number; durationMinutes: number }> = [];
   let flowStart: number | null = null;
   let consecutiveDeepWorkMs = 0;
   const FLOW_THRESHOLD_MS = 15 * 60 * 1000;
+
+  const browserBundleIdSet = new Set(BROWSER_BUNDLE_IDS);
+  const deepWorkDomainSet = new Set(DEEP_WORK_DOMAINS);
 
   for (let i = 0; i < windowEvents.length - 1; i++) {
     const event = windowEvents[i];
@@ -328,7 +380,11 @@ function calculateFlowSessions(
       continue;
     }
 
-    const isDeepWork = APP_CATEGORY[event.bundle_id] === 'deep_work';
+    let isDeepWork = APP_CATEGORY[event.bundle_id] === 'deep_work';
+    // 浏览器 URL 深度工作判定
+    if (!isDeepWork && browserBundleIdSet.has(event.bundle_id)) {
+      isDeepWork = resolveBrowserWorkMode(event.timestamp, nextEvent.timestamp, browserUrlEvents, deepWorkDomainSet) === 'deep_work';
+    }
 
     if (isDeepWork) {
       consecutiveDeepWorkMs += durationMs;
@@ -370,10 +426,7 @@ function countFlowInterruptions(
     'com.alibaba.DingTalkMac', 'com.tencent.xinWeChat', 'com.tencent.qq',
     'com.slack.Slack', 'us.zoom.xos', 'com.microsoft.teams2',
   ]);
-  const deepWorkBundleIds = new Set([
-    'com.microsoft.VSCode', 'com.apple.dt.Xcode', 'com.jetbrains.intellij',
-    'com.sublimetext.4', 'com.googlecode.iterm2', 'com.apple.Terminal',
-  ]);
+  const deepWorkBundleIds = new Set(DEEP_WORK_BUNDLE_IDS);
 
   let interruptions = 0;
   for (const switchEvent of appSwitchEvents) {

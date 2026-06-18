@@ -468,6 +468,7 @@ export const IM_BUNDLE_IDS = [
 
 /** 深度工作应用的 bundleId 列表 */
 export const DEEP_WORK_BUNDLE_IDS = [
+  // IDE & 终端（传统编码）
   'com.microsoft.VSCode',
   'com.apple.dt.Xcode',
   'com.jetbrains.intellij',
@@ -476,10 +477,22 @@ export const DEEP_WORK_BUNDLE_IDS = [
   'com.apple.Terminal',
   'com.jetbrains.WebStorm',
   'com.jetbrains.pycharm',
+  // AI Agent 编排工具（原生客户端）
+  'com.qoder.work',
+  'com.qoder.ide',
+  'com.anthropic.claude',
+  'com.openai.chat',
+  'com.openai.chatgpt',
+  'com.todesktop.230313mzl4w4u92', // Cursor
+  'dev.warp.Warp-Stable',
+  // 架构与设计工具（原生客户端）
+  'com.electron.drawio',
+  'com.figma.Desktop',
 ];
 
 /** App 分类映射 */
 export const APP_CATEGORY: Record<string, WorkMode> = {
+  // IDE & 终端（传统编码）
   'com.microsoft.VSCode': 'deep_work',
   'com.apple.dt.Xcode': 'deep_work',
   'com.jetbrains.intellij': 'deep_work',
@@ -488,6 +501,18 @@ export const APP_CATEGORY: Record<string, WorkMode> = {
   'com.apple.Terminal': 'deep_work',
   'com.jetbrains.WebStorm': 'deep_work',
   'com.jetbrains.pycharm': 'deep_work',
+  // AI Agent 编排工具
+  'com.qoder.work': 'deep_work',
+  'com.qoder.ide': 'deep_work',
+  'com.anthropic.claude': 'deep_work',
+  'com.openai.chat': 'deep_work',
+  'com.openai.chatgpt': 'deep_work',
+  'com.todesktop.230313mzl4w4u92': 'deep_work', // Cursor
+  'dev.warp.Warp-Stable': 'deep_work',
+  // 架构与设计工具
+  'com.electron.drawio': 'deep_work',
+  'com.figma.Desktop': 'deep_work',
+  // 沟通协作
   'com.alibaba.DingTalkMac': 'communication',
   'com.tencent.xinWeChat': 'communication',
   'com.tencent.qq': 'communication',
@@ -523,6 +548,31 @@ export const WORK_DOMAINS = [
   'figma.com', 'confluence', 'jira', 'aone.alibaba-inc.com',
   'yuque.com', 'npmjs.com', 'docker.com',
   'aws.amazon.com', 'cloud.google.com', 'azure.microsoft.com',
+];
+
+/**
+ * 深度工作域名列表
+ * 浏览器中访问这些域名时，时间应归类为 deep_work 而非 shallow_work。
+ * 覆盖场景：AI Agent 编排、Prompt 设计、代码 Review、架构决策。
+ */
+export const DEEP_WORK_DOMAINS = [
+  // AI Agent 编排 & Prompt 设计
+  'claude.ai', 'chat.openai.com', 'chatgpt.com',
+  'qoder.com', 'app.qoder.com',
+  'gemini.google.com', 'aistudio.google.com',
+  'copilot.microsoft.com',
+  'poe.com', 'perplexity.ai',
+  // 代码 Review & 协作
+  'github.com', 'gitlab.com',
+  'code.alibaba-inc.com', 'codeup.aliyun.com',
+  'bitbucket.org',
+  // 架构决策 & 设计
+  'figma.com', 'whimsical.com', 'miro.com',
+  'excalidraw.com', 'draw.io', 'app.diagrams.net',
+  'lucidchart.com', 'eraser.io',
+  // 技术文档 & 知识管理
+  'notion.so', 'yuque.com',
+  'confluence', 'aone.alibaba-inc.com',
 ];
 
 // ===== 周报/月报 =====

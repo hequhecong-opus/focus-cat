@@ -165,6 +165,8 @@ export class Collector {
     this.helperBridge.on('browser_url', (event: BrowserUrlEvent) => {
       insertBrowserUrlEvent(event.timestamp, event.url, event.domain, event.browserApp, event.browserBundleId);
       this.advisor.onBrowserUrl(event.domain);
+      // 将浏览器 URL 注入心流状态机，支持 URL 级别的深度工作判定
+      this.flowMachine.onBrowserUrl(event.domain);
     });
 
     this.helperBridge.on('system_state', (event: SystemStateEvent) => {

@@ -80,6 +80,10 @@ export interface ScreenshotInsight {
   multitaskingLevel: 'single' | 'dual' | 'heavy';
   /** 下钻内容：根据活动类型提供的细粒度信息 */
   contentDrilldown: ContentDrilldown | null;
+  /** v3 自由叙事：LLM 像写观察日记一样自由描述画面所见+推理+前因后果，不限字数（可能 200~600 字） */
+  narrative?: string | null;
+  /** v3 自由短语数组：LLM 自由抽取的关键信息，无 category 枚举、无字数限制，0~多条 */
+  highlights?: string[];
 }
 
 /** 截屏内容下钻信息 */
@@ -90,10 +94,17 @@ export interface ContentDrilldown {
     language: string;
     taskDescription: string;
   };
-  /** 聊天类：对话对象/群名、讨论主题 */
+  /** 聊天类：v3 自由叙述，字段全部 optional，LLM 能填多少填多少，不再限定取值集合 */
   chatContext?: {
-    chatTarget: string;
-    topic: string;
+    chatTarget: string;                    // 旧字段保留：对话对象/群名
+    topic: string;                         // 旧字段保留：讨论主题
+    // ↓↓↓ v3 新增（全部 optional，自由文本，无枚举约束）
+    chatPlatform?: string;                 // 钉钉/微信/企微/Slack/飞书/Teams 等，自由填写
+    chatType?: string;                     // 单聊/群聊/频道/未知，自由填写
+    mentionedMe?: boolean | null;          // 是否 @我
+    unreadHint?: string | null;            // 未读提示，自由文本
+    latestMessageDigest?: string | null;   // 最新消息摘要，自由文本
+    extra?: string | null;                 // LLM 想补的其他自由信息
   };
   /** 浏览类：页面标题、主要内容摘要 */
   browsingContext?: {

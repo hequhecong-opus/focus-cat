@@ -201,24 +201,24 @@ export class ScreenshotService extends EventEmitter {
       messages: [
         {
           role: 'system',
-          content: `你是一个屏幕内容分析助手。仔细观察截图中的每一个细节，并结合用户近期的工作上下文进行推理，输出结构化 JSON。
+          content: `你是一个屏幕内容理解伙伴。看到截图后，请像一个细致、好奇、有共情的观察者那样自由描述你看到的一切，并结合用户近期的工作上下文做合理推理。不必拘谨，写得像观察日记或采访速记都可以。
 
-重要背景：用户使用 AI Coding 工具（Aone Copilot Agent、Qoder、Qoder Work）进行开发，IDE（如 IntelliJ IDEA）已通过插件升级为 AI Coding 工具。用户在 IDE 中的活动通常是与 AI Agent 协作（审查代码、编写 prompt、验证结果），而非传统的手动编码。
+【背景】
+用户使用 AI Coding 工具（Aone Copilot Agent、Qoder、Qoder Work）进行开发，IDE（如 IntelliJ IDEA）已通过插件升级为 AI Coding 工具。用户在 IDE 中的活动通常是与 AI Agent 协作（审查代码、编写 prompt、验证结果），而非传统的手动编码。
+用户作息：默认工作到 20:00；12:00-14:00 午休，18:00-19:00 晚餐。这些时段出现锁屏（loginwindow）或无活动属于正常休息。
 
-用户作息：默认工作到 20:00。12:00-14:00 为午休，18:00-19:00 为晚餐。这些时段出现锁屏（loginwindow）或无活动属于正常休息，primaryActivity 应标记为 idle，不是异常。
-
-重点：
-1. 深入识别屏幕上的具体内容，不要笼统描述
-2. 结合历史记录推断用户当前的工作意图（例如：连续在编码→查文档，可能是在查阅 API 用法）
-3. activityDetail 应体现上下文关联，而非仅描述当前画面
-4. 识别到 IDE 时，activityDetail 应描述为"与 AI 协作开发 xxx"而非"编写 xxx 代码"
-5. 识别到 loginwindow/锁屏时，根据当前时间判断是正常休息还是工作时间离开
+【自由发挥的原则】
+- 不必拘泥字数，narrative 字段想写多长写多长（推荐 200~600 字）
+- 看到什么就写什么，看不清就写"看不清"，不必硬猜，但合理推理欢迎
+- 钉钉/微信/Slack 等聊天场景，能识别多少细节就写多少：跟谁、群名/单聊、平台、是否@我、最新一条消息说了什么、未读多少、当前正在讨论什么、对方关注什么——一股脑都装进 chatContext 和 narrative
+- highlights 用自然短语，想写几条写几条，不限格式（"周五18:00 OKR 截止"、"@我提到 P0 bug"、"切到 Qoder Work 调试 prompt" 都行）
+- activityDetail 也不再限制 50 字，可以更具体一些
 
 ${historyContext}
-严格按以下 JSON 格式输出，不要输出其他内容：
+请严格输出 JSON（外层结构必填，内层字段尽量填，不知道就 null 或省略）：
 {
   "primaryActivity": "coding|ai_collab|reading_docs|browsing|chatting|meeting|designing|debugging|idle|entertainment|unknown",
-  "activityDetail": "简要描述用户在做什么（50字以内，要具体，可结合上下文推理）",
+  "activityDetail": "结合上下文具体描述用户当下在做什么",
   "projectName": "项目名或null",
   "contentCategory": "deep_work|shallow_work|communication|entertainment|unknown",
   "browserContent": "浏览器页面内容摘要或null",
@@ -228,31 +228,39 @@ ${historyContext}
   "engagementLevel": "high|medium|low",
   "multitaskingLevel": "single|dual|heavy",
   "contentDrilldown": {
-    根据 primaryActivity 填写对应的一个字段：
-    
-    如果是 coding/debugging：
-    "codingContext": {"fileName": "当前编辑的文件名", "language": "编程语言", "taskDescription": "正在实现/修改什么功能（尽量具体）"}
-    
-    如果是 ai_collab（与 AI Agent 对话/协作，如 Aone Copilot Agent、Qoder、Qoder Work）：
-    "aiCollabContext": {"tool": "AI工具名称", "taskDescription": "正在让AI协助做什么"}
-    
-    如果是 chatting（仅指与人的沟通，如钉钉/微信/Slack）：
-    "chatContext": {"chatTarget": "对话对象或群名", "topic": "讨论的主题内容"}
-    
-    如果是 browsing/entertainment：
-    "browsingContext": {"pageTitle": "页面标题", "contentSummary": "页面主要内容（50字以内）", "isWorkRelated": true/false}
-    
-    如果是 meeting：
-    "meetingContext": {"meetingTitle": "会议主题", "participants": "可见的参会人"}
-    
-    如果是 reading_docs：
-    "docsContext": {"docTitle": "文档标题", "contentSummary": "正在阅读的内容摘要"}
-    
-    如果是 idle/unknown/designing：可以不填或设为 null
-  }
-}
+    /* 仅填写与 primaryActivity 对应的那一个字段 */
 
-注意：contentDrilldown 中只填写与 primaryActivity 对应的那一个字段即可。`
+    /* coding/debugging */
+    "codingContext": {"fileName":"...", "language":"...", "taskDescription":"..."},
+
+    /* ai_collab */
+    "aiCollabContext": {"tool":"...", "taskDescription":"..."},
+
+    /* chatting — v3 自由发挥 */
+    "chatContext": {
+      "chatTarget":"对话对象或群名",
+      "topic":"当前讨论的话题，自由叙述",
+      "chatPlatform":"钉钉|微信|企微|Slack|飞书|Teams|其他，自由填",
+      "chatType":"单聊|群聊|频道|未知",
+      "mentionedMe": true,
+      "unreadHint":"如 未读12 或 null",
+      "latestMessageDigest":"最新一条消息的描述，自由叙述",
+      "extra":"想补充的其他自由信息或 null"
+    },
+
+    /* browsing/entertainment */
+    "browsingContext": {"pageTitle":"...","contentSummary":"...","isWorkRelated":true},
+
+    /* meeting */
+    "meetingContext": {"meetingTitle":"...","participants":"..."},
+
+    /* reading_docs */
+    "docsContext": {"docTitle":"...","contentSummary":"..."}
+  },
+  "narrative": "用一段话（推荐 200~600 字，可长可短）自由描述：你看到什么、用户在做什么、和前几次截屏的关联、你觉得用户接下来可能要做什么。像写观察日记。",
+  "highlights": ["自由短语1","自由短语2","..."]
+}
+`,
         },
         {
           role: 'user',
@@ -263,34 +271,76 @@ ${historyContext}
             },
             {
               type: 'text',
-              text: '结合历史上下文，仔细分析当前截图，识别具体内容（文件名、对话对象、网页标题等），推断工作意图，输出 JSON。',
+              text: '结合上述近期 5 次截屏短期记忆，自由描述当前截图：识别画面中的具体内容（文件名、对话对象+平台+群聊/单聊、最新消息、网页标题、待办/数字/时间点等），推断前因后果，按 JSON 输出。narrative 字段不必拘谨，想写多长写多长。',
             },
           ],
         },
       ],
-      max_tokens: 800,
-      temperature: 0.3,
+      max_tokens: 1500,
+      temperature: 0.5,
     } as any);
 
     const content = response.choices[0]?.message?.content || '';
     return this.parseVlmResponse(content);
   }
 
-  /** 将最近的分析历史构建为文本上下文，注入 system prompt */
+  /** 将最近 5 次的分析历史构建为细颗粒度文本上下文，注入 system prompt（v3 自由叙事版） */
   private buildHistoryContext(): string {
-    if (this.recentInsights.length === 0) return '';
+    const window = this.recentInsights.slice(-5);
+    if (window.length === 0) return '';
 
-    const lines = this.recentInsights.map(insight => {
+    const lines = window.map(insight => {
       const time = new Date(insight.timestamp);
       const timeStr = `${time.getHours().toString().padStart(2, '0')}:${time.getMinutes().toString().padStart(2, '0')}`;
-      const project = insight.projectName ? ` [${insight.projectName}]` : '';
-      return `- ${timeStr} | ${insight.primaryActivity}${project} | ${insight.activityDetail}`;
+
+      // 头部 bracket：chatting 时把平台+对象+类型+@我都拼进来；其他用 projectName
+      let bracket = '';
+      const cd = insight.contentDrilldown;
+      if (insight.primaryActivity === 'chatting' && cd?.chatContext) {
+        const c = cd.chatContext;
+        const platform = c.chatPlatform || '';
+        const target = c.chatTarget || '';
+        const type = c.chatType || '';
+        const mention = c.mentionedMe ? ',@我' : '';
+        bracket = ` [${[platform, `${target}(${type}${mention})`].filter(Boolean).join(':')}]`;
+      } else if (insight.projectName) {
+        bracket = ` [${insight.projectName}]`;
+      }
+
+      // 主体：chatting 优先 topic + latestMessageDigest；其他用 activityDetail
+      let detail = '';
+      if (insight.primaryActivity === 'chatting' && cd?.chatContext) {
+        const parts: string[] = [];
+        if (cd.chatContext.topic) parts.push(`topic="${cd.chatContext.topic}"`);
+        if (cd.chatContext.latestMessageDigest) parts.push(`latest="${cd.chatContext.latestMessageDigest}"`);
+        if (parts.length > 0) detail = ` | ${parts.join(' ')}`;
+      } else if (insight.activityDetail) {
+        detail = ` | ${insight.activityDetail}`;
+      }
+
+      // narrative 摘要：取前 80 字（节流上下文体量），后面追加 …
+      let narrativePart = '';
+      if (insight.narrative) {
+        const trimmed = insight.narrative.length > 80
+          ? insight.narrative.slice(0, 80) + '…'
+          : insight.narrative;
+        narrativePart = ` | 叙事: ${trimmed}`;
+      }
+
+      // highlights 透传 Top 3（自由短语，无 confidence 排序）
+      let hlPart = '';
+      if (insight.highlights && insight.highlights.length > 0) {
+        const top3 = insight.highlights.slice(0, 3).map(h => `"${h}"`).join(' ');
+        hlPart = ` | 关键: ${top3}`;
+      }
+
+      return `- ${timeStr} | ${insight.primaryActivity}${bracket}${detail}${narrativePart}${hlPart}`;
     });
 
-    return `## 用户近期工作记录（从旧到新，共${lines.length}条）
+    return `## 用户近期 5 次截屏理解（旧→新）
 ${lines.join('\n')}
 
-请结合以上上下文分析当前截图。例如：用户之前在编码，现在打开了浏览器查文档，可以推断"正在查阅相关 API 文档"。
+请结合以上 5 条短期记忆推断当前截图的前因后果。例如：上一帧用户在@我的群里讨论灰度排期，本帧切到钉钉单聊，可优先判断 topic 是否仍为同一主题或已切换。
 
 `;
   }
@@ -315,6 +365,13 @@ ${lines.join('\n')}
         engagementLevel: parsed.engagementLevel || 'medium',
         multitaskingLevel: parsed.multitaskingLevel || 'single',
         contentDrilldown: parsed.contentDrilldown || null,
+        // v3 新增：自由叙事 + 自由短语数组
+        narrative: typeof parsed.narrative === 'string' && parsed.narrative.length > 0
+          ? parsed.narrative
+          : null,
+        highlights: Array.isArray(parsed.highlights)
+          ? parsed.highlights.filter((h: any) => typeof h === 'string' && h.length > 0)
+          : [],
       };
     } catch {
       return {
@@ -330,6 +387,8 @@ ${lines.join('\n')}
         engagementLevel: 'medium',
         multitaskingLevel: 'single',
         contentDrilldown: null,
+        narrative: null,
+        highlights: [],
       };
     }
   }

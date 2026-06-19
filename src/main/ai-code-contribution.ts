@@ -145,5 +145,8 @@ export async function reportAiContribution(projectPath: string, days = 7): Promi
   console.log(`[AiContribution] ${summary.projectPath} (${summary.branch}, since ${summary.sinceDate})`);
   console.log(`  commits: ${summary.aiAssistedCommits}/${summary.totalCommits} AI-assisted`);
   console.log(`  AI code adoption: ${pct}% (${summary.aiInsertions}/${summary.totalInsertions} insertions)`);
+  for (const c of summary.commits.filter((x) => x.isAiAssisted)) {
+    console.log(`    [AI] ${c.hash} (${c.evidence}) ${c.message}`);
+  }
   return summary;
 }

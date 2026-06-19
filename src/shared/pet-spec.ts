@@ -3,18 +3,13 @@
  *
  * Lv1 黑暗鼠王 / Lv2 夜行黑猫 / Lv3 战吼雄狮 / Lv4 炼狱飞龙
  *
- * 视觉渲染：lottie-web SVG renderer（lottieData 字段是 Bodymovin 5.x JSON）
+ * 视觉渲染：Three.js 程序化 3D 几何 + WebGL（alpha 透明窗口兼容）
  * 物理：matter.js 刚体（physics 字段）
  * 时间轴：六段时长（timeline 字段）
  * 签名动作：震屏强度/砸屏类型/特效（signature 字段）
  *
  * 暴力六段时间轴：蓄力 → 掉落（变大）→ 砸屏（震屏+裂纹）→ 碎裂 → 吐字芬芳 → 归位
  */
-
-import HAMSTER_LOTTIE from './lottie-data/hamster.json';
-import CAT_LOTTIE from './lottie-data/cat.json';
-import LION_LOTTIE from './lottie-data/lion.json';
-import DRAGON_LOTTIE from './lottie-data/dragon.json';
 
 export type PetLevel = 1 | 2 | 3 | 4;
 
@@ -56,6 +51,26 @@ export interface PetSignature {
   hasShockwave: boolean;
 }
 
+/** 3D 程序化几何配置（替代旧 Lottie 渲染） */
+export interface Pet3DConfig {
+  /** 主色调 (hex) */
+  primaryColor: string;
+  /** 辅色调 (hex) */
+  secondaryColor: string;
+  /** 发光色 (hex) — 眼睛 + charge 动画 */
+  glowColor: string;
+  /** 几何类型（程序化 low-poly 动物轮廓） */
+  geometryType: 'rat' | 'cat' | 'lion' | 'dragon';
+  /** idle 呼吸频率 (Hz) */
+  idleBreathFreq: number;
+  /** idle 呼吸幅度 (scale factor, 0.02=2%) */
+  idleBreathAmp: number;
+  /** idle bobbing 幅度 (px) */
+  idleBobAmp: number;
+  /** idle bobbing 频率 (Hz) */
+  idleBobFreq: number;
+}
+
 export interface PetSpec {
   level: PetLevel;
   name: 'hamster' | 'cat' | 'lion' | 'dragon';
@@ -63,9 +78,8 @@ export interface PetSpec {
   displayName: string;
   /** emoji 兜底（设置项 UI、托盘）*/
   emoji: string;
-  /** Lottie Bodymovin JSON 数据（lottie-web SVG renderer 渲染）*/
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  lottieData: any;
+  /** 3D 程序化渲染配置 */
+  pet3D: Pet3DConfig;
   physics: PetPhysics;
   timeline: PetTimeline;
   signature: PetSignature;
@@ -80,7 +94,16 @@ const HAMSTER: PetSpec = {
   name: 'hamster',
   displayName: '黑暗鼠王',
   emoji: '🐹',
-  lottieData: HAMSTER_LOTTIE,
+  pet3D: {
+    primaryColor: '#4C1D95',
+    secondaryColor: '#7C3AED',
+    glowColor: '#A78BFA',
+    geometryType: 'rat',
+    idleBreathFreq: 0.9,
+    idleBreathAmp: 0.025,
+    idleBobAmp: 1.5,
+    idleBobFreq: 0.6,
+  },
   physics: {
     petSize: 44,
     bodyRadius: 22,
@@ -120,7 +143,16 @@ const CAT: PetSpec = {
   name: 'cat',
   displayName: '夜行黑猫',
   emoji: '🐱',
-  lottieData: CAT_LOTTIE,
+  pet3D: {
+    primaryColor: '#065F46',
+    secondaryColor: '#10B981',
+    glowColor: '#6EE7B7',
+    geometryType: 'cat',
+    idleBreathFreq: 0.7,
+    idleBreathAmp: 0.03,
+    idleBobAmp: 2.0,
+    idleBobFreq: 0.5,
+  },
   physics: {
     petSize: 56,
     bodyRadius: 28,
@@ -160,7 +192,16 @@ const LION: PetSpec = {
   name: 'lion',
   displayName: '战吼雄狮',
   emoji: '🦁',
-  lottieData: LION_LOTTIE,
+  pet3D: {
+    primaryColor: '#92400E',
+    secondaryColor: '#F59E0B',
+    glowColor: '#FBBF24',
+    geometryType: 'lion',
+    idleBreathFreq: 0.5,
+    idleBreathAmp: 0.035,
+    idleBobAmp: 2.5,
+    idleBobFreq: 0.4,
+  },
   physics: {
     petSize: 84,
     bodyRadius: 42,
@@ -200,7 +241,16 @@ const DRAGON: PetSpec = {
   name: 'dragon',
   displayName: '炼狱飞龙',
   emoji: '🐉',
-  lottieData: DRAGON_LOTTIE,
+  pet3D: {
+    primaryColor: '#581C87',
+    secondaryColor: '#C084FC',
+    glowColor: '#E879F9',
+    geometryType: 'dragon',
+    idleBreathFreq: 0.4,
+    idleBreathAmp: 0.04,
+    idleBobAmp: 3.0,
+    idleBobFreq: 0.35,
+  },
   physics: {
     petSize: 90,
     bodyRadius: 38,

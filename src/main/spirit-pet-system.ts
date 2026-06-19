@@ -3,14 +3,14 @@
  *
  * 核心职责：
  * 1. 生成内联 Three.js + GSAP + 自定义 Shader 的 HTML/JS 代码
- * 2. 管理灵宠变身生命周期（触发 → morphing → idle → 收缩）
+ * 2. 管理灵宠变身生命周期（触发 → 生长morph → idle → 收缩）
  * 3. 通过 executeJavaScript 注入 notchWindow 执行
  *
  * 设计原则：
  * - Three.js WebGLRenderer alpha=true，透明窗口兼容
  * - 所有资源内联（npm 依赖读取），禁止 CDN
- * - GSAP Timeline 编排六段动画，确保 60fps
- * - 粒子 Shader morphing 实现 Q版→灵宠的视觉连续性
+ * - GSAP Timeline 编排动画，确保 60fps
+ * - 直接缩放+形态渐变实现 Q版→灵宠的连续变换（无粒子散射）
  */
 
 import path from 'path';
@@ -42,7 +42,7 @@ export function loadSpiritPetScripts(): { threeScript: string; gsapScript: strin
   var module = { exports: exports };
   ${rawCjs}
   return module.exports;
-})();`;
+})(); void 0;`;
   } catch (err) {
     console.error('[SpiritPet] Failed to load three.js:', err);
   }
@@ -58,7 +58,7 @@ export function loadSpiritPetScripts(): { threeScript: string; gsapScript: strin
 
 /**
  * 生成灵宠变身的内联 JavaScript 代码（注入到 notchWindow 执行）
- * 这段代码在 notchWindow 的 data URL HTML 环境中运行
+ * 动画方式：Q版形态直接膨胀生长为灵宠（连续体积变换+形态渐变），无粒子散射
  */
 export function buildSpiritPetInlineJS(
   screenW: number,
@@ -86,8 +86,6 @@ export function buildSpiritPetInlineJS(
 
   // 计算灵宠目标尺寸
   const TARGET_SIZE = Math.min(SCREEN_W, SCREEN_H) * SPEC.screenRatio;
-  const CENTER_X = SCREEN_W / 2;
-  const CENTER_Y = SCREEN_H / 2;
 
   // ===== 创建 Three.js 场景 =====
   const canvas = document.createElement('canvas');
@@ -120,15 +118,35 @@ export function buildSpiritPetInlineJS(
     return new THREE.Vector3(c.r, c.g, c.b);
   }
 
-  // ===== 生成灵宠目标几何（程序化轮廓采样点）=====
+  // ===== 生成 Q版紧凑形态（小尺寸初始点阵）=====
+  function generateQVersionGeometry(count, compactSize) {
+    const points = new Float32Array(count * 3);
+    // Q版形态：紧凑球状分布，80%在表面壳层（看起来实体），20%在内部
+    for (let i = 0; i < count; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      // 表面加权：大部分粒子集中在外壳
+      const surfaceBias = Math.random() < 0.8
+        ? 0.75 + Math.random() * 0.25  // 外壳 75%-100%
+        : Math.random() * 0.75;         // 内部 0-75%
+      const r = compactSize * surfaceBias;
+      points[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      points[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta) * 0.85;
+      points[i * 3 + 2] = r * Math.cos(phi) * 0.4;
+    }
+    return points;
+  }
+
+  // ===== 生成灵宠目标几何（程序化轮廓采样，表面加权）=====
   function generateSpiritGeometry(type, detail, size) {
+    // 确保生成足够多的点覆盖 particleCount
+    const targetCount = Math.max(detail * 80, SPEC.particleCount + 500);
     const points = [];
     const halfSize = size / 2;
 
     switch(type) {
       case 'rat': {
-        // 巨型鼠形：椭圆体 + 耳朵 + 尾巴
-        for (let i = 0; i < detail * 40; i++) {
+        for (let i = 0; i < targetCount; i++) {
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.random() * Math.PI;
           const bodyW = halfSize * 0.6;
@@ -136,14 +154,12 @@ export function buildSpiritPetInlineJS(
           let x = bodyW * Math.sin(phi) * Math.cos(theta);
           let y = bodyH * Math.cos(phi) * 0.7;
           let z = bodyW * 0.3 * Math.sin(phi) * Math.sin(theta);
-          // 耳朵（顶部两侧凸起）
           if (Math.random() < 0.1) {
             const side = Math.random() < 0.5 ? -1 : 1;
             x = side * halfSize * 0.3 + (Math.random() - 0.5) * 20;
             y = halfSize * 0.6 + Math.random() * halfSize * 0.25;
             z = (Math.random() - 0.5) * 15;
           }
-          // 尾巴（底部延伸）
           if (Math.random() < 0.08) {
             const t = Math.random();
             x = halfSize * 0.5 * Math.sin(t * 3) * (1 - t);
@@ -155,29 +171,24 @@ export function buildSpiritPetInlineJS(
         break;
       }
       case 'panther': {
-        // 优雅猎豹：修长身躯 + 长尾
-        for (let i = 0; i < detail * 42; i++) {
+        for (let i = 0; i < targetCount; i++) {
           const t = Math.random();
-          // 身体主轴（水平椭球）
           const bodyLen = halfSize * 1.2;
           const bodyH = halfSize * 0.45;
           let x = (t - 0.5) * bodyLen * 2;
           let y = (Math.random() - 0.5) * bodyH;
           let z = (Math.random() - 0.5) * bodyH * 0.6;
-          // 头部（前端圆形）
           if (Math.random() < 0.12) {
             x = halfSize * 0.6 + Math.random() * halfSize * 0.15;
             y = bodyH * 0.3 + (Math.random() - 0.5) * halfSize * 0.25;
             z = (Math.random() - 0.5) * halfSize * 0.2;
           }
-          // 尾巴（后端曲线）
           if (Math.random() < 0.1) {
             const tt = Math.random();
             x = -halfSize * 0.6 - tt * halfSize * 0.5;
             y = halfSize * 0.1 * Math.sin(tt * Math.PI * 2);
             z = (Math.random() - 0.5) * 15;
           }
-          // 四肢
           if (Math.random() < 0.08) {
             const legX = (Math.random() - 0.5) * bodyLen;
             x = legX;
@@ -189,15 +200,13 @@ export function buildSpiritPetInlineJS(
         break;
       }
       case 'lion': {
-        // 威武巨狮：厚实身躯 + 鬃毛环
-        for (let i = 0; i < detail * 45; i++) {
+        for (let i = 0; i < targetCount; i++) {
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.random() * Math.PI;
           const bodyR = halfSize * 0.5;
           let x = bodyR * Math.sin(phi) * Math.cos(theta);
           let y = bodyR * Math.cos(phi) * 0.7;
           let z = bodyR * 0.4 * Math.sin(phi) * Math.sin(theta);
-          // 鬃毛（头部周围密集粒子环）
           if (Math.random() < 0.2) {
             const maneAngle = Math.random() * Math.PI * 2;
             const maneR = halfSize * 0.35 + Math.random() * halfSize * 0.2;
@@ -205,7 +214,6 @@ export function buildSpiritPetInlineJS(
             y = halfSize * 0.35 + Math.sin(maneAngle) * maneR * 0.6;
             z = (Math.random() - 0.5) * halfSize * 0.3;
           }
-          // 四肢（粗壮）
           if (Math.random() < 0.1) {
             x = (Math.random() - 0.5) * bodyR * 1.5;
             y = -bodyR - Math.random() * halfSize * 0.35;
@@ -216,14 +224,11 @@ export function buildSpiritPetInlineJS(
         break;
       }
       case 'dragon': {
-        // 展翅巨龙：S形身躯 + 双翼 + 角 + 尾
-        for (let i = 0; i < detail * 47; i++) {
+        for (let i = 0; i < targetCount; i++) {
           const t = Math.random();
-          // S形身躯
           let x = (t - 0.5) * halfSize * 1.5;
           let y = Math.sin(t * Math.PI * 1.5) * halfSize * 0.3;
           let z = (Math.random() - 0.5) * halfSize * 0.3;
-          // 双翼（巨大展开）
           if (Math.random() < 0.25) {
             const side = Math.random() < 0.5 ? -1 : 1;
             const wingT = Math.random();
@@ -231,13 +236,11 @@ export function buildSpiritPetInlineJS(
             y = halfSize * 0.15 - wingT * halfSize * 0.3 + (Math.random() - 0.5) * 20;
             z = (Math.random() - 0.5) * halfSize * 0.1;
           }
-          // 头部 + 角
           if (Math.random() < 0.08) {
             x = halfSize * 0.6 + (Math.random() - 0.5) * halfSize * 0.2;
             y = halfSize * 0.25 + Math.random() * halfSize * 0.2;
             z = (Math.random() - 0.5) * halfSize * 0.15;
           }
-          // 尾巴（长而弯曲）
           if (Math.random() < 0.08) {
             const tt = Math.random();
             x = -halfSize * 0.5 - tt * halfSize * 0.6;
@@ -252,48 +255,42 @@ export function buildSpiritPetInlineJS(
     return new Float32Array(points);
   }
 
-  // ===== 粒子 Shader =====
+  // ===== 直接形态渐变 Shader（无散射，从紧凑态直接 morph 到目标态）=====
   const vertexShader = \`
     uniform float uMorphProgress;
     uniform float uTime;
     uniform float uPointSize;
-    uniform float uExpand;
+    uniform float uScale;
     attribute vec3 aTargetPosition;
     attribute float aDelay;
     attribute float aRandom;
     varying float vAlpha;
     varying float vRandom;
-
-    // 简单噪声
-    float noise(float x) {
-      return fract(sin(x * 12.9898) * 43758.5453);
-    }
+    varying float vProgress;
 
     void main() {
-      float adjustedProgress = smoothstep(aDelay * 0.3, aDelay * 0.3 + 0.4, uMorphProgress);
+      // 每个粒子有微小延迟，制造波浪式生长感
+      float adjustedProgress = smoothstep(aDelay * 0.15, aDelay * 0.15 + 0.7, uMorphProgress);
 
-      // 起始位置（中心散射）
-      vec3 startPos = position;
+      // 直接从起始位置 morph 到目标位置（无散射中间态）
+      vec3 morphed = mix(position, aTargetPosition, adjustedProgress);
 
-      // 扩散阶段：粒子向外扩散
-      vec3 expandDir = normalize(position + vec3(noise(aRandom * 100.0) - 0.5, noise(aRandom * 200.0) - 0.5, noise(aRandom * 300.0) - 0.5));
-      vec3 expandedPos = startPos + expandDir * uExpand * (0.5 + aRandom * 0.5);
+      // 轻微有机扰动（生长过程中的微颤，非飞散）
+      float growTurbulence = (1.0 - adjustedProgress) * 5.0 * uMorphProgress;
+      morphed.x += sin(uTime * 1.5 + aRandom * 6.28) * growTurbulence;
+      morphed.y += cos(uTime * 1.2 + aRandom * 3.14) * growTurbulence;
 
-      // 混合：expandedPos → targetPos
-      vec3 morphed = mix(expandedPos, aTargetPosition, adjustedProgress);
+      // 整体缩放（从小到大连续膨胀）
+      morphed *= uScale;
 
-      // 噪声扰动（过渡中抖动，到达后稳定）
-      float turbulence = (1.0 - adjustedProgress) * 15.0;
-      morphed.x += sin(uTime * 2.0 + aRandom * 6.28) * turbulence;
-      morphed.y += cos(uTime * 1.7 + aRandom * 3.14) * turbulence;
-      morphed.z += sin(uTime * 2.3 + aRandom * 9.42) * turbulence * 0.3;
-
-      vAlpha = smoothstep(0.0, 0.3, uMorphProgress) * (0.6 + 0.4 * adjustedProgress);
+      vAlpha = 0.3 + 0.7 * adjustedProgress;
       vRandom = aRandom;
+      vProgress = adjustedProgress;
 
       vec4 mvPosition = modelViewMatrix * vec4(morphed, 1.0);
       gl_Position = projectionMatrix * mvPosition;
-      gl_PointSize = uPointSize * (1.0 + 0.5 * adjustedProgress) * (300.0 / -mvPosition.z);
+      // 粒子大小随 morph 进度增大（生长感）
+      gl_PointSize = uPointSize * (0.6 + 0.8 * adjustedProgress) * (300.0 / -mvPosition.z);
     }
   \`;
 
@@ -306,26 +303,37 @@ export function buildSpiritPetInlineJS(
     uniform float uTime;
     varying float vAlpha;
     varying float vRandom;
+    varying float vProgress;
 
     void main() {
       vec2 center = gl_PointCoord - 0.5;
       float dist = length(center);
       if (dist > 0.5) discard;
 
-      // 径向衰减
-      float radialAlpha = smoothstep(0.5, 0.0, dist);
+      // 柔和高斯衰减（中心浓密实体 + 边缘轻柔散开）
+      float gaussian = exp(-dist * dist * 8.0);
+      // 内核实体层（中心 30% 区域几乎不透明）
+      float coreSolid = smoothstep(0.3, 0.0, dist);
+      float radialAlpha = mix(gaussian, 1.0, coreSolid * 0.6);
 
-      // 颜色混合：primary → secondary 随 random
-      vec3 baseColor = mix(uPrimaryColor, uSecondaryColor, vRandom);
+      // 颜色：随进度从 primary 渐变到 secondary，加入深度感
+      vec3 baseColor = mix(uPrimaryColor, uSecondaryColor, vProgress * 0.6 + vRandom * 0.4);
+      // 中心提亮（模拟次表面散射光感）
+      vec3 brightCore = baseColor + vec3(0.15) * coreSolid;
 
-      // 发光效果（到达后增强）
-      float glowFactor = uGlowIntensity * uMorphProgress * (1.0 - dist * 1.5);
-      vec3 finalColor = baseColor + uGlowColor * glowFactor * 0.5;
+      // 发光：morph 进度越高越亮，边缘辉光
+      float glowFactor = uGlowIntensity * vProgress * gaussian;
+      vec3 finalColor = brightCore + uGlowColor * glowFactor * 0.35;
 
-      // 脉冲闪烁
-      float pulse = 0.85 + 0.15 * sin(uTime * 3.0 + vRandom * 6.28);
+      // 微脉冲 + 邻近粒子闪烁差异
+      float pulse = 0.92 + 0.08 * sin(uTime * 1.8 + vRandom * 6.28);
 
-      gl_FragColor = vec4(finalColor, radialAlpha * vAlpha * pulse);
+      // 总透明度：高密度填充感
+      float alpha = radialAlpha * vAlpha * pulse;
+      // morph 完成后整体更不透明（实体感）
+      alpha *= (0.7 + 0.3 * vProgress);
+
+      gl_FragColor = vec4(finalColor, alpha);
     }
   \`;
 
@@ -375,32 +383,16 @@ export function buildSpiritPetInlineJS(
     SPEC.geometryType, SPEC.geometryDetail, TARGET_SIZE
   );
 
-  // 确保起始位置和目标位置数量一致
+  // 确保数量一致
   const actualCount = Math.min(particleCount, Math.floor(targetPositions.length / 3));
-  const startPositions = new Float32Array(actualCount * 3);
+
+  // Q版初始形态：紧凑球状，尺寸为目标的 1/8
+  const compactSize = TARGET_SIZE * 0.12;
+  const startPositions = generateQVersionGeometry(actualCount, compactSize);
+
   const delays = new Float32Array(actualCount);
   const randoms = new Float32Array(actualCount);
-
-  // 起始位置：从 Q 版宠物的位置（notch 区域中心）散射
-  const petEl = document.getElementById('petCat');
-  let startCX = SCREEN_W / 2;
-  let startCY = SCREEN_H * 0.55; // GROUND_Y
-  if (petEl) {
-    const rect = petEl.getBoundingClientRect();
-    if (rect.width > 0) {
-      startCX = rect.left + rect.width / 2;
-      startCY = rect.top + rect.height / 2;
-    }
-  }
-
   for (let i = 0; i < actualCount; i++) {
-    // 起始位置集中在 Q 版宠物位置附近（小范围散射）
-    const angle = Math.random() * Math.PI * 2;
-    const radius = Math.random() * 30;
-    startPositions[i * 3] = Math.cos(angle) * radius;
-    startPositions[i * 3 + 1] = Math.sin(angle) * radius;
-    startPositions[i * 3 + 2] = (Math.random() - 0.5) * 20;
-
     delays[i] = Math.random();
     randoms[i] = Math.random();
   }
@@ -424,7 +416,7 @@ export function buildSpiritPetInlineJS(
       uMorphProgress: { value: 0.0 },
       uTime: { value: 0.0 },
       uPointSize: { value: SPEC.particleBaseSize },
-      uExpand: { value: 0.0 },
+      uScale: { value: 0.3 },  // 从小开始
       uPrimaryColor: { value: hexToVec3(SPEC.primaryColor) },
       uSecondaryColor: { value: hexToVec3(SPEC.secondaryColor) },
       uGlowColor: { value: hexToVec3(SPEC.glowColor) },
@@ -446,7 +438,7 @@ export function buildSpiritPetInlineJS(
   const ambRadii = new Float32Array(ambientCount);
   const ambSpeeds = new Float32Array(ambientCount);
   const ambPhases = new Float32Array(ambientCount);
-  const ambPositions = new Float32Array(ambientCount * 3); // placeholder
+  const ambPositions = new Float32Array(ambientCount * 3);
 
   for (let i = 0; i < ambientCount; i++) {
     ambAngles[i] = Math.random() * Math.PI * 2;
@@ -482,7 +474,7 @@ export function buildSpiritPetInlineJS(
   const ambientParticles = new THREE.Points(ambientGeom, ambientMaterial);
   scene.add(ambientParticles);
 
-  // ===== 眼睛发光点（两个大粒子在灵宠头部位置）=====
+  // ===== 眼睛发光点 =====
   const eyeGeom = new THREE.BufferGeometry();
   const eyePositions = new Float32Array([
     -TARGET_SIZE * 0.08, TARGET_SIZE * 0.25, 50,
@@ -512,7 +504,7 @@ export function buildSpiritPetInlineJS(
     material.uniforms.uTime.value = elapsed;
     ambientMaterial.uniforms.uTime.value = elapsed;
 
-    // 呼吸动画
+    // 呼吸动画（idle态）
     const breathScale = 1 + Math.sin(elapsed * SPEC.idleAnimation.breathFreq * Math.PI * 2) * SPEC.idleAnimation.breathAmp;
     particles.scale.set(breathScale, breathScale, 1);
 
@@ -525,40 +517,40 @@ export function buildSpiritPetInlineJS(
   }
   render();
 
-  // ===== GSAP 动画编排 =====
+  // ===== GSAP 动画编排（直接生长，无散射）=====
   const T = SPEC.morphTimeline;
   const tl = gsap.timeline({
+    paused: true,
     onComplete: function() {
-      // 展示结束后开始收缩
       shrinkTimeline.play();
     }
   });
 
-  // Phase 1: 扩散（隐藏 Q版宠物 + 粒子从中心扩散）
-  tl.to(material.uniforms.uExpand, {
-    value: TARGET_SIZE * 0.6,
-    duration: (T.dissolve + T.expand) / 1000,
+  // Phase 1: 形态渐变（Q版紧凑体 → 灵宠轮廓）
+  tl.to(material.uniforms.uMorphProgress, {
+    value: 1.0,
+    duration: T.grow / 1000,
+    ease: 'power2.inOut',
+  }, 0);
+
+  // Phase 1b: 同步缩放膨胀（小→大，与形态渐变同步）
+  tl.to(material.uniforms.uScale, {
+    value: 1.0,
+    duration: T.grow / 1000,
     ease: 'power2.out',
   }, 0);
 
-  // Phase 2: Morph progress（粒子聚合到目标形状）
-  tl.to(material.uniforms.uMorphProgress, {
-    value: 1.0,
-    duration: (T.coalesce + T.materialize) / 1000,
-    ease: 'power3.inOut',
-  }, (T.dissolve + T.expand * 0.5) / 1000);
-
-  // Phase 3: 环绕粒子淡入
+  // Phase 2: 环绕粒子淡入（生长尾段）
   tl.to(ambientMaterial.uniforms.uOpacity, {
     value: 0.8,
     duration: T.materialize / 1000,
     ease: 'power2.in',
-  }, (T.dissolve + T.expand + T.coalesce * 0.7) / 1000);
+  }, T.grow * 0.7 / 1000);
 
-  // Phase 4: 等待展示
+  // Phase 3: 展示 idle
   tl.to({}, { duration: T.display / 1000 });
 
-  // 收缩时间轴（反向）
+  // 收缩时间轴（反向缩小）
   const shrinkTimeline = gsap.timeline({ paused: true, onComplete: cleanup });
 
   shrinkTimeline.to(ambientMaterial.uniforms.uOpacity, {
@@ -567,25 +559,26 @@ export function buildSpiritPetInlineJS(
     ease: 'power2.out',
   }, 0);
 
-  shrinkTimeline.to(material.uniforms.uMorphProgress, {
-    value: 0,
-    duration: T.shrink / 1000 * 0.7,
+  shrinkTimeline.to(material.uniforms.uScale, {
+    value: 0.2,
+    duration: T.shrink / 1000 * 0.8,
     ease: 'power3.in',
   }, 0.1);
 
-  shrinkTimeline.to(material.uniforms.uExpand, {
+  shrinkTimeline.to(material.uniforms.uMorphProgress, {
     value: 0,
-    duration: T.shrink / 1000 * 0.5,
+    duration: T.shrink / 1000 * 0.6,
     ease: 'power2.in',
-  }, T.shrink / 1000 * 0.4);
+  }, T.shrink / 1000 * 0.3);
 
-  // 隐藏 Q版 pet 并在开始时触发
+  // 隐藏 Q版 pet
+  const petEl = document.getElementById('petCat');
   if (petEl) {
     petEl.style.transition = 'opacity 0.3s';
     petEl.style.opacity = '0';
   }
 
-  // 开始动画（延迟 charge 时间）
+  // 开始动画（蓄力后触发）
   gsap.delayedCall(T.charge / 1000, function() {
     tl.play();
   });
@@ -593,12 +586,10 @@ export function buildSpiritPetInlineJS(
   // ===== 清理函数 =====
   function cleanup() {
     animating = false;
-    // 恢复 Q 版宠物
     if (petEl) {
       petEl.style.opacity = '';
       petEl.style.transition = '';
     }
-    // 销毁 Three.js 资源
     geometry.dispose();
     material.dispose();
     ambientGeom.dispose();
@@ -607,7 +598,6 @@ export function buildSpiritPetInlineJS(
     eyeMaterial.dispose();
     renderer.dispose();
     canvas.remove();
-    // 清理引用
     window.__spiritPetActive = false;
     tl.kill();
     shrinkTimeline.kill();

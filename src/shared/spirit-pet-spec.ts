@@ -42,19 +42,15 @@ export interface SpiritPetMorphSpec {
 
 /** 变身时间轴 */
 export interface SpiritMorphTimeline {
-  /** 蓄力（Q版缩小颤抖）*/
+  /** 蓄力（Q版能量聚集、微微颤抖）*/
   charge: number;
-  /** 溶解（Q版→粒子）*/
-  dissolve: number;
-  /** 扩散（粒子扩张到目标区域）*/
-  expand: number;
-  /** 聚合（粒子重组为灵宠轮廓）*/
-  coalesce: number;
-  /** 显现（实体化+glow淡入）*/
+  /** 生长（Q版形态直接膨胀变形为灵宠，连续体积变换）*/
+  grow: number;
+  /** 显现（细节浮现+glow淡入，进入完整态）*/
   materialize: number;
-  /** 展示（灵宠 idle）*/
+  /** 展示（灵宠 idle 呼吸态）*/
   display: number;
-  /** 收缩回归（反向动画）*/
+  /** 收缩回归（反向缩小淡出）*/
   shrink: number;
 }
 
@@ -79,21 +75,19 @@ const SPIRIT_RAT: SpiritPetMorphSpec = {
   level: 1,
   spiritName: '暗影鼠神',
   screenRatio: 0.75,
-  particleCount: 1500,
+  particleCount: 5000,
   primaryColor: '#4C1D95',    // 深紫
   secondaryColor: '#991B1B',  // 暗红
   glowColor: '#A78BFA',       // 紫光
   glowIntensity: 1.8,
   geometryType: 'rat',
-  geometryDetail: 32,
-  particleBaseSize: 3.0,
-  ambientParticleCount: 200,
+  geometryDetail: 80,
+  particleBaseSize: 4.5,
+  ambientParticleCount: 300,
   morphTimeline: {
-    charge: 300,
-    dissolve: 800,
-    expand: 600,
-    coalesce: 1000,
-    materialize: 500,
+    charge: 400,
+    grow: 1800,
+    materialize: 600,
     display: 3500,
     shrink: 1200,
   },
@@ -119,21 +113,19 @@ const SPIRIT_PANTHER: SpiritPetMorphSpec = {
   level: 2,
   spiritName: '影豹之灵',
   screenRatio: 0.75,
-  particleCount: 2000,
+  particleCount: 7000,
   primaryColor: '#065F46',    // 翠绿
   secondaryColor: '#1E40AF',  // 星蓝
   glowColor: '#6EE7B7',       // 翡翠光
   glowIntensity: 2.0,
   geometryType: 'panther',
-  geometryDetail: 48,
-  particleBaseSize: 2.5,
-  ambientParticleCount: 300,
+  geometryDetail: 110,
+  particleBaseSize: 4.0,
+  ambientParticleCount: 400,
   morphTimeline: {
-    charge: 280,
-    dissolve: 700,
-    expand: 550,
-    coalesce: 900,
-    materialize: 450,
+    charge: 350,
+    grow: 1600,
+    materialize: 550,
     display: 4000,
     shrink: 1100,
   },
@@ -159,21 +151,19 @@ const SPIRIT_LION: SpiritPetMorphSpec = {
   level: 3,
   spiritName: '远古狮皇',
   screenRatio: 0.78,
-  particleCount: 2500,
+  particleCount: 9000,
   primaryColor: '#92400E',    // 金黄
   secondaryColor: '#DC2626',  // 火橙
   glowColor: '#FBBF24',       // 金光
   glowIntensity: 2.5,
   geometryType: 'lion',
-  geometryDetail: 56,
-  particleBaseSize: 2.8,
-  ambientParticleCount: 400,
+  geometryDetail: 130,
+  particleBaseSize: 4.2,
+  ambientParticleCount: 500,
   morphTimeline: {
-    charge: 350,
-    dissolve: 900,
-    expand: 700,
-    coalesce: 1100,
-    materialize: 550,
+    charge: 450,
+    grow: 2000,
+    materialize: 650,
     display: 4500,
     shrink: 1300,
   },
@@ -199,21 +189,19 @@ const SPIRIT_DRAGON: SpiritPetMorphSpec = {
   level: 4,
   spiritName: '炼狱龙神',
   screenRatio: 0.80,
-  particleCount: 3000,
+  particleCount: 12000,
   primaryColor: '#581C87',    // 深紫
   secondaryColor: '#B91C1C',  // 熔岩红
   glowColor: '#C084FC',       // 紫焰
   glowIntensity: 3.0,
   geometryType: 'dragon',
-  geometryDetail: 64,
-  particleBaseSize: 3.2,
-  ambientParticleCount: 500,
+  geometryDetail: 160,
+  particleBaseSize: 4.5,
+  ambientParticleCount: 600,
   morphTimeline: {
-    charge: 400,
-    dissolve: 1000,
-    expand: 800,
-    coalesce: 1200,
-    materialize: 600,
+    charge: 500,
+    grow: 2200,
+    materialize: 700,
     display: 5000,
     shrink: 1400,
   },
@@ -254,5 +242,5 @@ export function getAllSpiritPetSpecs(): SpiritPetMorphSpec[] {
 /** 计算灵宠变身总时长 (ms) */
 export function getSpiritMorphTotalMs(level: PetLevel): number {
   const t = getSpiritPetSpec(level).morphTimeline;
-  return t.charge + t.dissolve + t.expand + t.coalesce + t.materialize + t.display + t.shrink;
+  return t.charge + t.grow + t.materialize + t.display + t.shrink;
 }

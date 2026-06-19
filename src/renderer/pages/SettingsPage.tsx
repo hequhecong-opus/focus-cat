@@ -104,6 +104,14 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const triggerSpiritPet = async () => {
+    try {
+      await (window.focusCatApi as any).triggerSpiritPet();
+    } catch (e) {
+      console.error('[Debug] trigger-spirit-pet failed', e);
+    }
+  };
+
   return (
     <div className="settings-page">
       <div className="settings-header">
@@ -247,6 +255,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           </button>
           <button className="btn-small" onClick={triggerNotchBurst}>
             🚀 连发 3 条（测队列）
+          </button>
+          <button className="btn-small" onClick={triggerSpiritPet} style={{ borderColor: '#C084FC', color: '#C084FC' }}>
+            🐲 灵宠变身
           </button>
         </div>
       </div>

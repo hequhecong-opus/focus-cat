@@ -11,6 +11,7 @@ import { CatAlert, FlowState } from '../shared/types';
 import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } from '../shared/pet-spec';
 import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
 import { loadSpiritPetScripts, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
+import { buildPet3DInlineJS } from './pet-3d-renderer';
 
 // 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
 process.stdout.on('error', (err: NodeJS.ErrnoException) => {
@@ -259,15 +260,6 @@ app.whenReady().then(async () => {
   });
   if (!okPreview) {
     console.warn('[GlobalShortcut] CmdOrCtrl+Shift+P preview register failed');
-  }
-
-  // ===== 灵宠变身快捷键 Cmd+Shift+S =====
-  const okSpirit = globalShortcut.register('CommandOrControl+Shift+S', () => {
-    console.log('[GlobalShortcut] CmdOrCtrl+Shift+S → triggerSpiritPet');
-    triggerSpiritPet();
-  });
-  if (!okSpirit) {
-    console.warn('[GlobalShortcut] CmdOrCtrl+Shift+S spirit pet register failed');
   }
 
   // ===== 主题跟随系统：监听 nativeTheme 变化 =====
@@ -572,31 +564,52 @@ function createNotchWindow(): void {
     console.error('[NotchWindow] Failed to load matter.js:', err);
   }
 
-  // 内联 lottie_light.min.js（168KB，SVG renderer，本地依赖）
-  const lottiePath = path.join(
-    __dirname, '..', '..', 'node_modules', 'lottie-web', 'build', 'player', 'lottie_light.min.js'
-  );
-  let lottieScript = '';
-  try {
-    lottieScript = fs.readFileSync(lottiePath, 'utf-8');
-  } catch (err) {
-    console.error('[NotchWindow] Failed to load lottie-web:', err);
-  }
-
-  // 内联 Three.js + GSAP（灵宠变身 morphing 渲染用）
-  const { threeScript, gsapScript } = loadSpiritPetScripts();
-
-  // 加载静默态 HTML（全屏画布 + notch 区域猫咪 idle + 桌面物理空间）
+  // 加载静默态 HTML（全屏画布 + notch 区域猫咪 idle + 桌面物理空间 + 3D 宠物）
+  // 注意：Three.js + GSAP 不再内联 HTML（它们合计 2MB+ 会导致 data URL 超过 Chromium 2MB 限制）
+  // 改为 did-finish-load 后通过 executeJavaScript 注入
   const petSpec = getPetSpec(currentPetLevel);
-  const idleHtml = buildNotchIdleHtml(notchW, notchH, screenW, screenH, notchX, matterScript, lottieScript, threeScript, gsapScript, petSpec);
+  const idleHtml = buildNotchIdleHtml(notchW, notchH, screenW, screenH, notchX, matterScript, petSpec);
   notchWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(idleHtml)}`);
 
-  // 页面加载完成后立即应用当前系统主题
+  // 页面加载完成后：应用主题 + 注入 Three.js/GSAP（灵宠变身需要）+ 注入 3D 宠物渲染器
   notchWindow.webContents.on('did-finish-load', () => {
     const isDark = nativeTheme.shouldUseDarkColors;
     notchWindow?.webContents.executeJavaScript(
       `window.setTheme && window.setTheme(${isDark})`
     ).catch(() => {});
+
+    // 延迟注入 Three.js + GSAP（不阻塞首屏渲染，灵宠变身触发前完成即可）
+    const { threeScript, gsapScript } = loadSpiritPetScripts();
+    if (threeScript && gsapScript) {
+      notchWindow?.webContents.executeJavaScript(threeScript).then(() => {
+        // Three.js 就绪后，注入 3D 宠物渲染器
+        const display = screen.getPrimaryDisplay();
+        const { width: sw, height: sh } = display.size;
+        const pet3DJS = buildPet3DInlineJS({
+          screenW: sw,
+          screenH: sh,
+          petSize: petSpec.physics.petSize,
+          pet3D: petSpec.pet3D,
+        });
+        notchWindow?.webContents.executeJavaScript(pet3DJS).then(() => {
+          // 验证 pet3D 是否实际初始化
+          return notchWindow?.webContents.executeJavaScript(
+            `JSON.stringify({ active: !!window.__pet3DActive, hasSetPos: !!window.__pet3DSetPosition, hasCanvas: !!document.getElementById('pet3DCanvas'), threeVer: window.THREE ? window.THREE.REVISION : 'N/A' })`
+          );
+        }).then((result) => {
+          console.log('[NotchWindow] Pet3D status:', result);
+        }).catch((err) => {
+          console.error('[NotchWindow] Pet3D injection failed:', err);
+        });
+        console.log('[NotchWindow] Pet3D renderer injected');
+      }).catch((err) => {
+        console.error('[NotchWindow] Three.js injection failed:', err);
+      });
+      notchWindow?.webContents.executeJavaScript(gsapScript + '\nvoid 0;').catch((err) => {
+        console.error('[NotchWindow] GSAP injection failed:', err);
+      });
+      console.log('[NotchWindow] Three.js + GSAP injected via executeJavaScript');
+    }
   });
 
   notchWindow.on('closed', () => {
@@ -604,7 +617,7 @@ function createNotchWindow(): void {
   });
 }
 
-/** 全屏覆盖 HTML：notch 内 idle/focus 猫咪 + 桌面 Lottie 灵宠 + 气泡（matter.js 物理 + lottie-web 渲染） + Three.js/GSAP 灵宠变身 */
+/** 全屏覆盖 HTML：notch 内 idle/focus 猫咪 + 桌面 3D 灵宠 + 气泡（matter.js 物理 + Three.js 渲染） */
 function buildNotchIdleHtml(
   notchWidth: number,
   notchHeight: number,
@@ -612,9 +625,6 @@ function buildNotchIdleHtml(
   screenH: number,
   notchX: number,
   matterScript: string,
-  lottieScript: string,
-  threeScript: string,
-  gsapScript: string,
   petSpec: PetSpec
 ): string {
   const idleWidth = Math.round(notchWidth * 0.48);
@@ -862,23 +872,9 @@ html, body {
   display: none;
   pointer-events: none;
   will-change: transform;
-  filter: drop-shadow(0 6px 12px rgba(0,0,0,0.25));
   transform: translate(-100px, -100px);
 }
 .pet-cat.visible { display: block; }
-
-/* ===== DESKTOP PET — Lottie 容器（lottie-web SVG renderer 挂载点）===== */
-.pet-lottie-mount {
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-.pet-lottie-mount svg {
-  width: 100% !important;
-  height: 100% !important;
-  display: block;
-  overflow: visible;
-}
 
 /* ===== 共享动画关键帧（各档复用）===== */
 @keyframes petBlink {
@@ -1100,10 +1096,9 @@ html, body {
 
 </div>
 
-<!-- 桌面灵宠（matter.js 控制位置 + lottie-web 渲染）— 当前等级：${petSpec.level}=${petSpec.name} -->
-<div class="pet-cat" id="petCat">
-  <div class="pet-lottie-mount" id="petLottieMount"></div>
-</div>
+<!-- 桌面灵宠（matter.js 控制位置 + Three.js 3D 渲染 via pet3DCanvas）— 当前等级：${petSpec.level}=${petSpec.name} -->
+<!-- petCat 作为虚拟碰撞体定位参考（不可见，3D 渲染在独立 canvas 层） -->
+<div class="pet-cat" id="petCat"></div>
 
 <!-- 屏幕碎裂叠加层（裂纹 SVG）-->
 <div class="crack-layer" id="crackLayer"></div>
@@ -1119,15 +1114,6 @@ html, body {
 
 <!-- 内联 matter.js 物理引擎 -->
 <script>${matterScript}</script>
-
-<!-- 内联 lottie-web SVG renderer（lottie_light 168KB，离线可用）-->
-<script>${lottieScript}</script>
-
-<!-- 内联 Three.js（灵宠变身 WebGL morphing 渲染）-->
-<script>${threeScript}</script>
-
-<!-- 内联 GSAP（灵宠变身动画编排）-->
-<script>${gsapScript}</script>
 
 <script>
 (function() {
@@ -1156,35 +1142,9 @@ html, body {
   const PET_SIGNATURE = ${JSON.stringify(petSpec.signature)};
   const PET_PHRASES = ${JSON.stringify(petSpec.signaturePhrases)};
   const PET_PHYSICS = ${JSON.stringify(petSpec.physics)};
-  const PET_LOTTIE_DATA = ${JSON.stringify(petSpec.lottieData)};
 
-  // ===== Lottie 引擎挂载（SVG renderer，loop 循环 idle 表演） =====
-  const lottieMount = document.getElementById('petLottieMount');
-  let petLottieAnim = null;
-  function loadPetLottie(animationData) {
-    try {
-      if (petLottieAnim) {
-        petLottieAnim.destroy();
-        petLottieAnim = null;
-      }
-      if (lottieMount) lottieMount.innerHTML = '';
-      if (window.lottie && lottieMount && animationData) {
-        petLottieAnim = window.lottie.loadAnimation({
-          container: lottieMount,
-          renderer: 'svg',
-          loop: true,
-          autoplay: true,
-          animationData: animationData,
-          rendererSettings: { preserveAspectRatio: 'xMidYMid meet' },
-        });
-      }
-    } catch (e) {
-      console.error('[Lottie] load failed:', e);
-    }
-  }
-  loadPetLottie(PET_LOTTIE_DATA);
-  // 暴露给 setPetLevel 后续切换
-  window.__loadPetLottie = loadPetLottie;
+  // ===== 3D 宠物渲染（由 executeJavaScript 注入 pet-3d-renderer 驱动）=====
+  // 不再使用 Lottie，3D Canvas 通过 window.__pet3DSetPosition 接收 matter.js 坐标
 
   // ===== 灵动岛状态机（仅 idle/focus，alert 已迁移到桌面灵宠） =====
   let currentState = 'idle';
@@ -1243,15 +1203,21 @@ html, body {
     lastTick = now;
     if (physicsActive) {
       Engine.update(engine, dt);
-      // 同步 body 位置到 DOM
-      const x = catBody.position.x - PET_R;
-      const y = catBody.position.y - PET_R;
+      // 同步 body 位置到 3D 渲染器（如果已注入）
+      const bx = catBody.position.x;
+      const by = catBody.position.y;
+      const bAngle = catBody.angle;
+      // CSS 定位用于虚拟碰撞参考（petCat div 不可见，仅用于 bubble 追踪）
       petCat.style.transform =
-        'translate(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px) rotate(' + catBody.angle.toFixed(3) + 'rad)';
+        'translate(' + (bx - PET_R).toFixed(1) + 'px, ' + (by - PET_R).toFixed(1) + 'px) rotate(' + bAngle.toFixed(3) + 'rad)';
+      // 3D 渲染器位置同步
+      if (window.__pet3DSetPosition) {
+        window.__pet3DSetPosition(bx, by, bAngle);
+      }
       // 气泡跟随
       if (bubble.classList.contains('visible')) {
-        bubble.style.left = catBody.position.x.toFixed(1) + 'px';
-        bubble.style.top = (catBody.position.y - PET_R - 14) + 'px';
+        bubble.style.left = bx.toFixed(1) + 'px';
+        bubble.style.top = (by - PET_R - 14) + 'px';
       }
       // 同步碎片位置
       for (let i = 0; i < shards.length; i++) {
@@ -1450,7 +1416,7 @@ html, body {
       island.classList.add('launch');
     }, Math.round(T.crouch * 0.7));
 
-    // 段 2: 掉落（island 隐藏 + petCat 显现 + 物理 setVelocity）
+    // 段 2: 掉落（island 隐藏 + 3D pet 显现 + 物理 setVelocity）
     setTimeout(function() {
       island.classList.remove('launch');
       island.classList.add('hidden');
@@ -1464,6 +1430,8 @@ html, body {
         World.add(world, catBody);
       }
       petCat.classList.add('visible');
+      // 显示 3D 宠物
+      if (window.__pet3DSetVisible) window.__pet3DSetVisible(true);
       physicsActive = true;
     }, T.crouch);
     cursor = T.crouch;
@@ -1507,6 +1475,8 @@ html, body {
     setTimeout(function() {
       cleanupShards();
       physicsActive = false;
+      // 隐藏 3D 宠物（淡出由渲染器控制）
+      if (window.__pet3DSetVisible) window.__pet3DSetVisible(false);
       petCat.style.transition = 'transform 0.3s var(--ease-spring-out), opacity 0.25s ease-out';
       petCat.style.transform =
         'translate(' + (NOTCH_CX - PET_R) + 'px, ' + (-PET_SIZE) + 'px) scale(0.4)';
@@ -1627,8 +1597,8 @@ function expandNotchWithAlert(alert: CatAlert): void {
   }, bufferMs);
 }
 
-/** 触发灵宠变身：Q版宠物 → morphing → 占3/4屏大型灵宠（Three.js WebGL + GSAP 动画）*/
-function triggerSpiritPet(): void {
+/** 触发灵宠变身：3D宠物蓄力动画 → morphing → 占3/4屏大型灵宠（Three.js WebGL + GSAP 动画）*/
+async function triggerSpiritPet(): Promise<void> {
   if (!notchWindow || notchWindow.isDestroyed()) {
     createNotchWindow();
     setTimeout(() => triggerSpiritPet(), 400);
@@ -1639,13 +1609,60 @@ function triggerSpiritPet(): void {
   const { width: screenW, height: screenH } = display.size;
   const spiritSpec = getSpiritPetSpec(currentPetLevel);
 
-  // 生成 inline JS 并注入执行
-  const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec);
-  notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
-    console.error('[SpiritPet] executeJavaScript failed:', err);
-  });
+  // 确保 Three.js + GSAP 已注入 notchWindow（首次触发或窗口重建后可能未就绪）
+  try {
+    const libsReady = await notchWindow.webContents.executeJavaScript(
+      `!!(window.THREE && window.gsap)`
+    );
+    if (!libsReady) {
+      console.log('[SpiritPet] Three.js/GSAP not ready, injecting now...');
+      const { threeScript, gsapScript } = loadSpiritPetScripts();
+      if (!threeScript || !gsapScript) {
+        console.error('[SpiritPet] Failed to load Three.js or GSAP scripts from disk');
+        return;
+      }
+      await notchWindow.webContents.executeJavaScript(threeScript + '\nvoid 0;');
+      await notchWindow.webContents.executeJavaScript(gsapScript + '\nvoid 0;');
+      console.log('[SpiritPet] Three.js + GSAP injected successfully');
+    }
+  } catch (err) {
+    console.error('[SpiritPet] Script injection check failed:', err);
+    return;
+  }
 
-  console.log(`[SpiritPet] triggered: Lv${currentPetLevel} ${spiritSpec.spiritName} (${getSpiritPetDuration(currentPetLevel)}ms)`);
+  // 触发 3D 宠物蓄力动画（颤抖+发光+缩小），完成后再启动 spirit-pet morph
+  const chargeDuration = spiritSpec.morphTimeline.charge;
+  const chargeJS = `
+    (function() {
+      if (window.__pet3DCharge && window.__pet3DActive) {
+        window.__pet3DSetVisible && window.__pet3DSetVisible(true);
+        window.__pet3DCharge(${chargeDuration}, function() {
+          // charge 完成后隐藏 petCat 参考体
+          var petEl = document.getElementById('petCat');
+          if (petEl) petEl.style.opacity = '0';
+        });
+      } else {
+        // 3D 渲染器未就绪，直接隐藏 petCat
+        var petEl = document.getElementById('petCat');
+        if (petEl) {
+          petEl.style.transition = 'opacity 0.3s';
+          petEl.style.opacity = '0';
+        }
+      }
+    })();
+  `;
+  notchWindow.webContents.executeJavaScript(chargeJS).catch(() => {});
+
+  // 在蓄力动画结束后注入 spirit-pet morph 动画
+  setTimeout(() => {
+    if (!notchWindow || notchWindow.isDestroyed()) return;
+    const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec);
+    notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
+      console.error('[SpiritPet] executeJavaScript failed:', err);
+    });
+  }, chargeDuration);
+
+  console.log(`[SpiritPet] triggered: Lv${currentPetLevel} ${spiritSpec.spiritName} (charge=${chargeDuration}ms + ${getSpiritPetDuration(currentPetLevel)}ms)`);
 }
 
 /** 切换灵宠等级：销毁现有 notchWindow → 200ms 后用新 PetSpec 重建（避免 reload 白闪）*/

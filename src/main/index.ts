@@ -10,7 +10,7 @@ import { getDatabase, closeDatabase } from './database';
 import { CatAlert, FlowState } from '../shared/types';
 import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } from '../shared/pet-spec';
 import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
-import { loadSpiritPetScripts, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
+import { loadSpiritPetScripts, loadGLTFLoaderBundle, loadSpiritModelData, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
 import { buildPet3DInlineJS } from './pet-3d-renderer';
 
 // 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
@@ -571,6 +571,12 @@ function createNotchWindow(): void {
   const idleHtml = buildNotchIdleHtml(notchW, notchH, screenW, screenH, notchX, matterScript, petSpec);
   notchWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(idleHtml)}`);
 
+  // 捕获 notchWindow 渲染进程的 console 输出（调试用）
+  notchWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    const prefix = level === 2 ? '[NotchConsole:ERROR]' : level === 1 ? '[NotchConsole:WARN]' : '[NotchConsole]';
+    console.log(`${prefix} ${message} (line ${line}, ${sourceId})`);
+  });
+
   // 页面加载完成后：应用主题 + 注入 Three.js/GSAP（灵宠变身需要）+ 注入 3D 宠物渲染器
   notchWindow.webContents.on('did-finish-load', () => {
     const isDark = nativeTheme.shouldUseDarkColors;
@@ -578,11 +584,24 @@ function createNotchWindow(): void {
       `window.setTheme && window.setTheme(${isDark})`
     ).catch(() => {});
 
-    // 延迟注入 Three.js + GSAP（不阻塞首屏渲染，灵宠变身触发前完成即可）
+    // 延迟注入 Three.js + GSAP + GLTFLoader（不阻塞首屏渲染，灵宠变身触发前完成即可）
     const { threeScript, gsapScript } = loadSpiritPetScripts();
+    const gltfBundle = loadGLTFLoaderBundle();
     if (threeScript && gsapScript) {
       notchWindow?.webContents.executeJavaScript(threeScript).then(() => {
-        // Three.js 就绪后，注入 3D 宠物渲染器
+        // Three.js 就绪后，注入 GLTFLoader bundle
+        if (gltfBundle) {
+          notchWindow?.webContents.executeJavaScript(gltfBundle).then(() => {
+            return notchWindow?.webContents.executeJavaScript(
+              `JSON.stringify({ hasGLTF: !!window.THREE.GLTFLoader, hasMeshopt: !!window.THREE.MeshoptDecoder })`
+            );
+          }).then((result) => {
+            console.log('[NotchWindow] GLTFLoader status:', result);
+          }).catch((err) => {
+            console.error('[NotchWindow] GLTFLoader injection failed:', err);
+          });
+        }
+        // 注入 3D 宠物渲染器
         const display = screen.getPrimaryDisplay();
         const { width: sw, height: sh } = display.size;
         const pet3DJS = buildPet3DInlineJS({
@@ -608,7 +627,7 @@ function createNotchWindow(): void {
       notchWindow?.webContents.executeJavaScript(gsapScript + '\nvoid 0;').catch((err) => {
         console.error('[NotchWindow] GSAP injection failed:', err);
       });
-      console.log('[NotchWindow] Three.js + GSAP injected via executeJavaScript');
+      console.log('[NotchWindow] Three.js + GSAP + GLTFLoader injected via executeJavaScript');
     }
   });
 
@@ -1609,21 +1628,27 @@ async function triggerSpiritPet(): Promise<void> {
   const { width: screenW, height: screenH } = display.size;
   const spiritSpec = getSpiritPetSpec(currentPetLevel);
 
-  // 确保 Three.js + GSAP 已注入 notchWindow（首次触发或窗口重建后可能未就绪）
+  // 确保 Three.js + GSAP + GLTFLoader 已注入 notchWindow
   try {
     const libsReady = await notchWindow.webContents.executeJavaScript(
-      `!!(window.THREE && window.gsap)`
+      `!!(window.THREE && window.gsap && window.THREE.GLTFLoader)`
     );
     if (!libsReady) {
-      console.log('[SpiritPet] Three.js/GSAP not ready, injecting now...');
+      console.log('[SpiritPet] Three.js/GSAP/GLTFLoader not ready, injecting now...');
       const { threeScript, gsapScript } = loadSpiritPetScripts();
+      const gltfBundle = loadGLTFLoaderBundle();
       if (!threeScript || !gsapScript) {
         console.error('[SpiritPet] Failed to load Three.js or GSAP scripts from disk');
         return;
       }
       await notchWindow.webContents.executeJavaScript(threeScript + '\nvoid 0;');
       await notchWindow.webContents.executeJavaScript(gsapScript + '\nvoid 0;');
-      console.log('[SpiritPet] Three.js + GSAP injected successfully');
+      if (gltfBundle) {
+        await notchWindow.webContents.executeJavaScript(gltfBundle + '\nvoid 0;');
+        console.log('[SpiritPet] Three.js + GSAP + GLTFLoader injected successfully');
+      } else {
+        console.warn('[SpiritPet] GLTFLoader bundle not found, 3D models unavailable');
+      }
     }
   } catch (err) {
     console.error('[SpiritPet] Script injection check failed:', err);
@@ -1654,9 +1679,10 @@ async function triggerSpiritPet(): Promise<void> {
   notchWindow.webContents.executeJavaScript(chargeJS).catch(() => {});
 
   // 在蓄力动画结束后注入 spirit-pet morph 动画
+  const modelBase64 = loadSpiritModelData(currentPetLevel);
   setTimeout(() => {
     if (!notchWindow || notchWindow.isDestroyed()) return;
-    const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec);
+    const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec, modelBase64);
     notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
       console.error('[SpiritPet] executeJavaScript failed:', err);
     });

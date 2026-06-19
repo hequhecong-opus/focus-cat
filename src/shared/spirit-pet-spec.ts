@@ -14,7 +14,11 @@ export interface SpiritPetMorphSpec {
   spiritName: string;
   /** 变身后尺寸（屏幕百分比, 0.75 = 75%）*/
   screenRatio: number;
-  /** 粒子数量 */
+  /** 3D 模型文件名（assets/models/ 下的 .glb 文件）*/
+  modelFile: string;
+  /** 模型 idle 动画名（GLB 内的 AnimationClip name）*/
+  modelIdleAnimation: string;
+  /** 粒子数量（环绕魔法粒子） */
   particleCount: number;
   /** 主色调 (hex) */
   primaryColor: string;
@@ -24,7 +28,7 @@ export interface SpiritPetMorphSpec {
   glowColor: string;
   /** 发光强度 0-3 */
   glowIntensity: number;
-  /** 灵宠几何类型 */
+  /** 灵宠几何类型（fallback / ambient 形状参考）*/
   geometryType: 'rat' | 'panther' | 'lion' | 'dragon';
   /** 几何细分级别（段数）*/
   geometryDetail: number;
@@ -75,6 +79,8 @@ const SPIRIT_RAT: SpiritPetMorphSpec = {
   level: 1,
   spiritName: '暗影鼠神',
   screenRatio: 0.75,
+  modelFile: 'fox.glb',
+  modelIdleAnimation: 'Survey',
   particleCount: 5000,
   primaryColor: '#4C1D95',    // 深紫
   secondaryColor: '#991B1B',  // 暗红
@@ -113,6 +119,8 @@ const SPIRIT_PANTHER: SpiritPetMorphSpec = {
   level: 2,
   spiritName: '影豹之灵',
   screenRatio: 0.75,
+  modelFile: 'cat.glb',
+  modelIdleAnimation: 'Scene',
   particleCount: 7000,
   primaryColor: '#065F46',    // 翠绿
   secondaryColor: '#1E40AF',  // 星蓝
@@ -151,6 +159,8 @@ const SPIRIT_LION: SpiritPetMorphSpec = {
   level: 3,
   spiritName: '远古狮皇',
   screenRatio: 0.78,
+  modelFile: 'fox.glb',
+  modelIdleAnimation: 'Walk',
   particleCount: 9000,
   primaryColor: '#92400E',    // 金黄
   secondaryColor: '#DC2626',  // 火橙
@@ -189,6 +199,8 @@ const SPIRIT_DRAGON: SpiritPetMorphSpec = {
   level: 4,
   spiritName: '炼狱龙神',
   screenRatio: 0.80,
+  modelFile: 'dragon.glb',
+  modelIdleAnimation: 'idle',
   particleCount: 12000,
   primaryColor: '#581C87',    // 深紫
   secondaryColor: '#B91C1C',  // 熔岩红

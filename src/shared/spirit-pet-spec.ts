@@ -3,7 +3,7 @@
  *
  * 定义各档灵宠变身后的视觉参数：几何形状、Shader色彩、粒子密度、尺寸比例。
  * 与 pet-spec.ts 的 PetLevel 1:1 对应，变身后灵宠占屏幕 1/2。
- * 灵宠通知仅使用 cat.glb（Lv1/Lv2）与 dragon.glb（Lv3/Lv4）两种 3D 模型，从屏幕底部飞入到屏幕中央。
+ * 灵宠模式仅保留一只 3D 小猫（cat.glb），全等级统一映射；小猫从屏幕底部飞入到屏幕中央。
  */
 
 import { PetLevel } from './pet-spec';
@@ -157,14 +157,14 @@ const SPIRIT_PANTHER: SpiritPetMorphSpec = {
 
 // ============================================================
 // Lv3 · 远古狮皇
-// 灵宠映射：高档 → dragon.glb（不再引用 fox.glb）
+// 灵宠模式仅保留 cat.glb 一种 3D 模型，全等级统一映射。
 // ============================================================
 const SPIRIT_LION: SpiritPetMorphSpec = {
   level: 3,
   spiritName: '远古狮皇',
   screenRatio: 0.5,
-  modelFile: 'dragon.glb',
-  modelIdleAnimation: 'idle',
+  modelFile: 'cat.glb',
+  modelIdleAnimation: 'Scene',
   particleCount: 9000,
   primaryColor: '#92400E',    // 金黄
   secondaryColor: '#DC2626',  // 火橙
@@ -203,8 +203,8 @@ const SPIRIT_DRAGON: SpiritPetMorphSpec = {
   level: 4,
   spiritName: '炼狱龙神',
   screenRatio: 0.5,
-  modelFile: 'dragon.glb',
-  modelIdleAnimation: 'idle',
+  modelFile: 'cat.glb',
+  modelIdleAnimation: 'Scene',
   particleCount: 12000,
   primaryColor: '#581C87',    // 深紫
   secondaryColor: '#B91C1C',  // 熔岩红

@@ -12,7 +12,6 @@ import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } fro
 import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
 import { classifyCatAlert, NotificationCategory } from '../shared/notification-spec';
 import { loadSpiritPetScripts, loadGLTFLoaderBundle, loadSpiritModelData, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
-import { buildPet3DInlineJS } from './pet-3d-renderer';
 
 // 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
 process.stdout.on('error', (err: NodeJS.ErrnoException) => {
@@ -135,7 +134,7 @@ app.whenReady().then(async () => {
 
   // Debug IPC：一键触发灵宠变身（测试用）
   ipcMain.handle('debug:trigger-spirit-pet', () => {
-    triggerSpiritPet();
+    triggerSpiritPet({ level: 3, emoji: '🐱', message: '灵宠变身测试', timestamp: Date.now() });
     return { ok: true, level: currentPetLevel };
   });
 
@@ -170,7 +169,7 @@ app.whenReady().then(async () => {
 
   // ========== 灵宠变身 IPC ==========
   ipcMain.handle('pet:trigger-spirit', () => {
-    triggerSpiritPet();
+    triggerSpiritPet({ level: 3, emoji: '🐱', message: '灵宠召唤', timestamp: Date.now() });
     return { ok: true, level: currentPetLevel, spiritName: getSpiritPetSpec(currentPetLevel).spiritName };
   });
 
@@ -478,8 +477,8 @@ function showCatNotification(alert: CatAlert): void {
   // 通知双模式路由：按分类决定走灵动岛下拉（normal）还是灵宠飞入（spirit）
   const category: NotificationCategory = classifyCatAlert(alert);
   if (category === 'spirit') {
-    // 灵宠通知：3D 模型从屏幕底部飞入到屏幕中央（占屏 1/2）
-    triggerSpiritPet();
+    // 灵宠通知：3D 猫从屏幕底部飞入中央 + 口吐气泡显示通知内容
+    triggerSpiritPet(alert);
   } else {
     // 普通通知：灵动岛下拉放大模式（此路径完全不受灵宠影响）
     expandNotchWithAlert(alert);
@@ -561,22 +560,9 @@ function createNotchWindow(): void {
   // 点击穿透：全屏窗口必须严格透传，否则会吃掉所有桌面点击
   notchWindow.setIgnoreMouseEvents(true, { forward: true });
 
-  // 内联 matter.min.js（83KB，本地依赖，离线可用）
-  const matterPath = path.join(
-    __dirname, '..', '..', 'node_modules', 'matter-js', 'build', 'matter.min.js'
-  );
-  let matterScript = '';
-  try {
-    matterScript = fs.readFileSync(matterPath, 'utf-8');
-  } catch (err) {
-    console.error('[NotchWindow] Failed to load matter.js:', err);
-  }
-
-  // 加载静默态 HTML（全屏画布 + notch 区域猫咪 idle + 桌面物理空间 + 3D 宠物）
-  // 注意：Three.js + GSAP 不再内联 HTML（它们合计 2MB+ 会导致 data URL 超过 Chromium 2MB 限制）
-  // 改为 did-finish-load 后通过 executeJavaScript 注入
-  const petSpec = getPetSpec(currentPetLevel);
-  const idleHtml = buildNotchIdleHtml(notchW, notchH, screenW, screenH, notchX, matterScript, petSpec);
+  // 加载静默态 HTML（纯灵动岛：黑框 + 通知文字，无物理引擎）
+  // Three.js + GSAP 在 did-finish-load 后延迟注入（灵宠变身路径需要）
+  const idleHtml = buildNotchIdleHtml(notchW, notchH, screenW, screenH, notchX);
   notchWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(idleHtml)}`);
 
   // 捕获 notchWindow 渲染进程的 console 输出（调试用）
@@ -585,7 +571,7 @@ function createNotchWindow(): void {
     console.log(`${prefix} ${message} (line ${line}, ${sourceId})`);
   });
 
-  // 页面加载完成后：应用主题 + 注入 Three.js/GSAP（灵宠变身需要）+ 注入 3D 宠物渲染器
+  // 页面加载完成后：应用主题 + 注入 Three.js/GSAP（灵宠变身需要，不含 pet3D 渲染器）
   notchWindow.webContents.on('did-finish-load', () => {
     const isDark = nativeTheme.shouldUseDarkColors;
     notchWindow?.webContents.executeJavaScript(
@@ -597,7 +583,6 @@ function createNotchWindow(): void {
     const gltfBundle = loadGLTFLoaderBundle();
     if (threeScript && gsapScript) {
       notchWindow?.webContents.executeJavaScript(threeScript).then(() => {
-        // Three.js 就绪后，注入 GLTFLoader bundle
         if (gltfBundle) {
           notchWindow?.webContents.executeJavaScript(gltfBundle).then(() => {
             return notchWindow?.webContents.executeJavaScript(
@@ -609,26 +594,6 @@ function createNotchWindow(): void {
             console.error('[NotchWindow] GLTFLoader injection failed:', err);
           });
         }
-        // 注入 3D 宠物渲染器
-        const display = screen.getPrimaryDisplay();
-        const { width: sw, height: sh } = display.size;
-        const pet3DJS = buildPet3DInlineJS({
-          screenW: sw,
-          screenH: sh,
-          petSize: petSpec.physics.petSize,
-          pet3D: petSpec.pet3D,
-        });
-        notchWindow?.webContents.executeJavaScript(pet3DJS).then(() => {
-          // 验证 pet3D 是否实际初始化
-          return notchWindow?.webContents.executeJavaScript(
-            `JSON.stringify({ active: !!window.__pet3DActive, hasSetPos: !!window.__pet3DSetPosition, hasCanvas: !!document.getElementById('pet3DCanvas'), threeVer: window.THREE ? window.THREE.REVISION : 'N/A' })`
-          );
-        }).then((result) => {
-          console.log('[NotchWindow] Pet3D status:', result);
-        }).catch((err) => {
-          console.error('[NotchWindow] Pet3D injection failed:', err);
-        });
-        console.log('[NotchWindow] Pet3D renderer injected');
       }).catch((err) => {
         console.error('[NotchWindow] Three.js injection failed:', err);
       });
@@ -644,23 +609,22 @@ function createNotchWindow(): void {
   });
 }
 
-/** 全屏覆盖 HTML：notch 内 idle/focus 猫咪 + 桌面 3D 灵宠 + 气泡（matter.js 物理 + Three.js 渲染） */
+/** 全屏覆盖 HTML：notch 内灵动岛（idle / focus / alert 三态） — 纯黑框通知，无物理引擎 */
 function buildNotchIdleHtml(
   notchWidth: number,
   notchHeight: number,
   screenW: number,
   screenH: number,
   notchX: number,
-  matterScript: string,
-  petSpec: PetSpec
 ): string {
   const idleWidth = Math.round(notchWidth * 0.48);
   const idleRadius = Math.round(notchHeight * 0.44);
   const catSize = Math.min(Math.round(notchHeight * 0.58), 20);
   const ringSize = Math.round(notchHeight * 0.72);
-  const petCatSize = petSpec.physics.petSize; // 来自 PetSpec（44/56/84/90）
-  const petBodyRadius = petSpec.physics.bodyRadius;
   const notchCenterX = notchX + notchWidth / 2;
+  // alert 展开尺寸 — notch 以下至少 36px 可视区
+  const alertWidth = Math.min(Math.round(screenW * 0.28), 380);
+  const alertHeight = Math.round(notchHeight * 2.8);
 
   return `<!DOCTYPE html>
 <html>
@@ -677,26 +641,18 @@ function buildNotchIdleHtml(
   --text-mono: 'SF Mono', 'Menlo', 'Monaco', monospace;
   --font-system: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, sans-serif;
   --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  --ease-spring-out: cubic-bezier(0.6, -0.15, 0.735, 0.045);
   --idle-w: ${idleWidth}px;
-  --idle-h: ${notchHeight}px;
+  --idle-h: 20px;
   --idle-r: ${idleRadius}px;
-  --notch-x: ${notchX}px;
   --notch-cx: ${notchCenterX}px;
-  --pet-size: ${petCatSize}px;
+  --notch-h: ${notchHeight}px;
+  --alert-w: ${alertWidth}px;
+  --alert-h: ${alertHeight}px;
 }
-/* ===== LIGHT THEME OVERRIDES ===== */
 html.theme-light {
   --brand-dim: rgba(52, 211, 153, 0.5);
   --brand-glow: rgba(52, 211, 153, 0.7);
   --text-dim: rgba(255, 255, 255, 0.6);
-}
-html.theme-light .pet-bubble {
-  background: #FFFFFF;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.10), 0 2px 6px rgba(0,0,0,0.05);
-}
-html.theme-light .pet-bubble::after {
-  border-top-color: #FFFFFF;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
@@ -706,10 +662,10 @@ html, body {
   overflow: hidden;
   -webkit-app-region: no-drag;
   font-family: var(--font-system);
-  pointer-events: none; /* 全屏窗口必须 pointer-events:none，确保桌面点击穿透 */
+  pointer-events: none;
 }
 
-/* ===== ISLAND CONTAINER (in notch) ===== */
+/* ===== ISLAND CONTAINER ===== */
 .island {
   position: absolute;
   top: 0;
@@ -733,15 +689,10 @@ html, body {
 .island.state-focus {
   width: calc(var(--idle-w) + 28px);
 }
-.island.hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-.island.crouch .cat {
-  transform: scaleY(0.6) scaleX(1.15);
-}
-.island.launch .cat {
-  transform: scaleY(1.2) scaleX(0.85) translateY(-2px);
+.island.state-alert {
+  width: var(--alert-w);
+  height: var(--alert-h);
+  border-radius: 0 0 22px 22px;
 }
 
 /* ===== CSS CAT CHARACTER ===== */
@@ -764,7 +715,6 @@ html, body {
   border-radius: 50% 50% 45% 45%;
   box-shadow: 0 0 ${Math.round(catSize * 0.3)}px var(--brand-dim);
 }
-/* Ears */
 .cat-ear {
   position: absolute;
   top: -${Math.round(catSize * 0.2)}px;
@@ -778,7 +728,6 @@ html, body {
 .cat-ear.right { right: ${Math.round(catSize * 0.04)}px; transform: rotate(8deg); }
 .cat.alert .cat-ear.left { transform: rotate(-18deg) translateY(-2px); }
 .cat.alert .cat-ear.right { transform: rotate(18deg) translateY(-2px); }
-/* Eyes */
 .cat-eyes {
   position: absolute;
   top: 45%;
@@ -795,7 +744,6 @@ html, body {
   animation: catBlink 4s ease-in-out infinite;
 }
 .cat-eye:nth-child(2) { animation-delay: 0.1s; }
-/* Nose */
 .cat-nose {
   position: absolute;
   bottom: ${Math.round(catSize * 0.1)}px;
@@ -806,7 +754,6 @@ html, body {
   border-right: ${Math.max(Math.round(catSize * 0.04), 1)}px solid transparent;
   border-top: ${Math.max(Math.round(catSize * 0.05), 2)}px solid #065F46;
 }
-/* Cat states */
 .cat.sleepy .cat-eye {
   height: ${Math.max(Math.round(catSize * 0.03), 1)}px;
   animation: none;
@@ -889,180 +836,63 @@ html, body {
   align-items: center;
 }
 
-/* ===== DESKTOP PET (matter.js controlled) — 容器样式（各档共享）===== */
-.pet-cat {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--pet-size);
-  height: var(--pet-size);
-  display: none;
-  pointer-events: none;
-  will-change: transform;
-  transform: translate(-100px, -100px);
-}
-.pet-cat.visible { display: block; }
-
-/* ===== 共享动画关键帧（各档复用）===== */
-@keyframes petBlink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  96% { transform: scaleY(0.1); }
-}
-@keyframes tailWag {
-  0%, 100% { transform: rotate(-15deg); }
-  50% { transform: rotate(15deg); }
-}
-
-/* ===== 砸屏震动（内容层 transform，不动 BrowserWindow.setBounds 防白闪）===== */
-.smash-shake-x {
-  animation: smashShakeX 80ms ease-in-out;
-}
-@keyframes smashShakeX {
-  0%, 100% { transform: translate(0, 0); }
-  25% { transform: translate(calc(var(--shake-px) * -1px), calc(var(--shake-px) * -0.5px)); }
-  50% { transform: translate(calc(var(--shake-px) * 1px), calc(var(--shake-px) * 0.5px)); }
-  75% { transform: translate(calc(var(--shake-px) * -0.6px), calc(var(--shake-px) * 0.3px)); }
-}
-
-/* ===== 屏幕碎裂叠加层（位于内容最底，z-index<其他）===== */
-.crack-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s ease-out;
-}
-.crack-layer.visible { opacity: 1; }
-.crack-layer .crack-line {
-  position: absolute;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.6), 0 0 18px rgba(180, 200, 255, 0.4);
-  transform-origin: 0 50%;
-  height: 2px;
-}
-
-/* ===== 砸屏冲击波环（狮子专属）===== */
-.shockwave {
-  position: absolute;
-  border: 3px solid rgba(245, 158, 11, 0.85);
-  border-radius: 50%;
-  pointer-events: none;
-  opacity: 0;
-  transform: translate(-50%, -50%) scale(0.1);
-  filter: drop-shadow(0 0 12px rgba(245, 158, 11, 0.7));
-}
-.shockwave.fire-shockwave {
-  border-color: rgba(192, 132, 252, 0.85);
-  filter: drop-shadow(0 0 12px rgba(192, 132, 252, 0.7));
-}
-.shockwave.active {
-  animation: shockwaveExpand 0.7s ease-out forwards;
-}
-@keyframes shockwaveExpand {
-  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.1); border-width: 6px; }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(8); border-width: 1px; }
-}
-
-/* ===== 火球（飞龙专属）===== */
-.fireball {
-  position: absolute;
-  width: 56px; height: 56px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 40%, #FEF3C7 0%, #F97316 40%, #C2410C 70%, transparent 90%);
-  box-shadow: 0 0 24px rgba(249, 115, 22, 0.85), 0 0 56px rgba(252, 211, 77, 0.6);
-  pointer-events: none;
-  transform: translate(-50%, -50%);
-  filter: blur(0.5px);
-  will-change: transform, opacity;
-}
-.fireball.exploded {
-  animation: fireballExplode 0.45s ease-out forwards;
-}
-@keyframes fireballExplode {
-  0% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
-  100% { transform: translate(-50%, -50%) scale(3.2); opacity: 0; }
-}
-
-/* ===== 屏幕碎片（matter.js 控制位置）===== */
-.shard {
-  position: absolute;
-  left: 0; top: 0;
-  pointer-events: none;
-  background: linear-gradient(135deg, rgba(255,255,255,0.92) 0%, rgba(220,230,255,0.78) 60%, rgba(180,200,240,0.6) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.18), inset 0 0 6px rgba(255,255,255,0.35);
-  will-change: transform, opacity;
-  clip-path: polygon(20% 0%, 100% 30%, 80% 100%, 0% 70%);
-}
-
-/* ===== 飞龙吐字时的火焰光环（仅 Lv4）===== */
-.pet-bubble.fire-aura {
-  background: linear-gradient(135deg, #FFEDD5 0%, #FDBA74 100%);
-  color: #7C2D12;
-  border-left: 3px solid #EA580C !important;
-  box-shadow: 0 8px 32px rgba(234, 88, 12, 0.45), 0 0 18px rgba(252, 211, 77, 0.55);
-}
-.pet-bubble.fire-aura::after {
-  border-top-color: #FDBA74;
-}
-.pet-bubble.fire-aura .b-emoji {
-  filter: drop-shadow(0 0 6px rgba(252, 211, 77, 0.8));
-}
-
-/* ===== SPEECH BUBBLE (口吐芬芳) ===== */
-.pet-bubble {
-  position: absolute;
-  left: 0;
-  top: 0;
-  max-width: 240px;
-  min-width: 90px;
-  padding: 12px 16px;
-  background: white;
-  border-radius: 14px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.18), 0 2px 6px rgba(0,0,0,0.08);
-  font-size: 13px;
-  line-height: 1.45;
-  color: #0F172A;
-  font-weight: 500;
-  pointer-events: none;
-  transform: translate(-50%, -100%) scale(0);
-  transform-origin: 50% 110%;
-  opacity: 0;
-  transition: transform 0.32s var(--ease-spring), opacity 0.25s ease-out;
-  will-change: transform, opacity;
+/* ===== ALERT LAYER ===== */
+.layer-alert {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease-out;
+  position: absolute;
+  inset: 0;
+  padding: var(--notch-h) 18px 6px;
 }
-.pet-bubble.visible {
-  transform: translate(-50%, -100%) scale(1);
+.layer-alert.visible {
   opacity: 1;
 }
-.pet-bubble::after {
-  content: '';
-  position: absolute;
-  bottom: -7px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0; height: 0;
-  border-left: 8px solid transparent;
-  border-right: 8px solid transparent;
-  border-top: 8px solid white;
-  filter: drop-shadow(0 2px 1px rgba(0,0,0,0.06));
+.alert-emoji {
+  font-size: 20px;
+  flex-shrink: 0;
 }
-.pet-bubble .b-emoji { font-size: 18px; flex-shrink: 0; }
-.pet-bubble .b-text { flex: 1; word-break: break-word; }
-.pet-bubble.level-1 { border-left: 3px solid #6EE7B7; }
-.pet-bubble.level-2 { border-left: 3px solid #FBBF24; }
-.pet-bubble.level-3 { border-left: 3px solid #F87171; }
-.pet-bubble.level-4 { border-left: 3px solid #C084FC; }
+.alert-message {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.alert-level {
+  position: absolute;
+  bottom: 0;
+  left: 18px;
+  right: 18px;
+  height: 2px;
+  border-radius: 1px;
+  opacity: 0.7;
+}
+.alert-level.level-1 { background: var(--brand); }
+.alert-level.level-2 { background: #FBBF24; }
+.alert-level.level-3 { background: #F87171; }
+.alert-level.level-4 { background: #C084FC; }
 
-/* ===== STATE VISIBILITY SWITCHING (only idle/focus now) ===== */
+/* ===== STATE VISIBILITY SWITCHING ===== */
 .island[data-state="idle"] .layer-idle { opacity: 1; pointer-events: auto; }
 .island[data-state="idle"] .layer-focus { opacity: 0; pointer-events: none; }
+.island[data-state="idle"] .layer-alert { opacity: 0; pointer-events: none; }
 
 .island[data-state="focus"] .layer-focus { opacity: 1; pointer-events: auto; }
 .island[data-state="focus"] .layer-idle { opacity: 0; pointer-events: none; }
+.island[data-state="focus"] .layer-alert { opacity: 0; pointer-events: none; }
+
+.island[data-state="alert"] .layer-alert { opacity: 1; pointer-events: auto; }
+.island[data-state="alert"] .layer-idle { opacity: 0; pointer-events: none; }
+.island[data-state="alert"] .layer-focus { opacity: 0; pointer-events: none; }
 
 /* ===== ANIMATIONS ===== */
 @keyframes catBreathe {
@@ -1077,7 +907,7 @@ html, body {
 </head>
 <body>
 
-<!-- Notch 内灵动岛（idle / focus 两态） -->
+<!-- Notch 灵动岛（idle / focus / alert 三态） -->
 <div class="island" id="island" data-state="idle">
 
   <!-- IDLE LAYER -->
@@ -1121,413 +951,40 @@ html, body {
     </div>
   </div>
 
+  <!-- ALERT LAYER (通知内容展示) -->
+  <div class="layer-alert" id="alertLayer">
+    <span class="alert-emoji" id="alertEmoji">🐱</span>
+    <span class="alert-message" id="alertMessage"></span>
+    <div class="alert-level" id="alertLevel"></div>
+  </div>
+
 </div>
-
-<!-- 桌面灵宠（matter.js 控制位置 + Three.js 3D 渲染 via pet3DCanvas）— 当前等级：${petSpec.level}=${petSpec.name} -->
-<!-- petCat 作为虚拟碰撞体定位参考（不可见，3D 渲染在独立 canvas 层） -->
-<div class="pet-cat" id="petCat"></div>
-
-<!-- 屏幕碎裂叠加层（裂纹 SVG）-->
-<div class="crack-layer" id="crackLayer"></div>
-
-<!-- 内容包装层（用于砸屏震动 transform，不影响 BrowserWindow）-->
-<div id="contentShakeWrap" style="position:absolute;inset:0;pointer-events:none;will-change:transform;"></div>
-
-<!-- 对话气泡（口吐芬芳） -->
-<div class="pet-bubble" id="petBubble">
-  <span class="b-emoji" id="bubbleEmoji">🐱</span>
-  <span class="b-text" id="bubbleText"></span>
-</div>
-
-<!-- 内联 matter.js 物理引擎 -->
-<script>${matterScript}</script>
 
 <script>
 (function() {
   'use strict';
 
-  // ===== DOM 引用 =====
-  const island = document.getElementById('island');
-  const petCat = document.getElementById('petCat');
-  const bubble = document.getElementById('petBubble');
-  const bubbleEmoji = document.getElementById('bubbleEmoji');
-  const bubbleText = document.getElementById('bubbleText');
+  var island = document.getElementById('island');
+  var alertEmoji = document.getElementById('alertEmoji');
+  var alertMessage = document.getElementById('alertMessage');
+  var alertLevel = document.getElementById('alertLevel');
 
-  // ===== 配置 =====
-  const SCREEN_W = ${screenW};
-  const SCREEN_H = ${screenH};
-  const NOTCH_CX = ${notchCenterX};
-  const NOTCH_H = ${notchHeight};
-  const PET_SIZE = ${petCatSize};
-  const PET_R = ${petBodyRadius};
-  const CIRCUMFERENCE = 2 * Math.PI * 15.5;
+  var CIRCUMFERENCE = 2 * Math.PI * 15.5;
 
-  // ===== PetSpec 注入（来自 ${petSpec.name} Lv${petSpec.level}） =====
-  const PET_LEVEL = ${petSpec.level};
-  const PET_NAME = '${petSpec.name}';
-  const PET_TIMELINE = ${JSON.stringify(petSpec.timeline)};
-  const PET_SIGNATURE = ${JSON.stringify(petSpec.signature)};
-  const PET_PHRASES = ${JSON.stringify(petSpec.signaturePhrases)};
-  const PET_PHYSICS = ${JSON.stringify(petSpec.physics)};
-
-  // ===== 3D 宠物渲染（由 executeJavaScript 注入 pet-3d-renderer 驱动）=====
-  // 不再使用 Lottie，3D Canvas 通过 window.__pet3DSetPosition 接收 matter.js 坐标
-
-  // ===== 灵动岛状态机（仅 idle/focus，alert 已迁移到桌面灵宠） =====
-  let currentState = 'idle';
+  var currentState = 'idle';
+  var alertTimer = null;
 
   function setIslandState(state) {
-    island.classList.remove('state-focus');
+    island.classList.remove('state-focus', 'state-alert');
     if (state === 'focus') island.classList.add('state-focus');
+    if (state === 'alert') island.classList.add('state-alert');
     island.setAttribute('data-state', state);
     currentState = state;
   }
 
-  // ===== 物理引擎初始化 =====
-  const Engine = Matter.Engine;
-  const World = Matter.World;
-  const Bodies = Matter.Bodies;
-  const Body = Matter.Body;
-  const Events = Matter.Events;
-
-  const engine = Engine.create({
-    gravity: { x: 0, y: 1.5, scale: 0.001 },
-  });
-  const world = engine.world;
-
-  // 地面位置：屏幕中部偏下（55%），让灵宠掉到屏幕中间就停住，碎片在中间堆积
-  const GROUND_Y = SCREEN_H * 0.55;
-  // 地面（虚拟，位于 GROUND_Y 处）+ 左右墙（限制在 GROUND_Y 以上）— 显式 category=0x0002，让 catBody/碎片只跟它碰，互不打架
-  const groundOpts = { isStatic: true, collisionFilter: { category: 0x0002, mask: 0xFFFFFFFF } };
-  const ground = Bodies.rectangle(SCREEN_W / 2, GROUND_Y + 25, SCREEN_W * 2, 50, groundOpts);
-  const wallL = Bodies.rectangle(-25, GROUND_Y / 2, 50, GROUND_Y, groundOpts);
-  const wallR = Bodies.rectangle(SCREEN_W + 25, GROUND_Y / 2, 50, GROUND_Y, groundOpts);
-  World.add(world, [ground, wallL, wallR]);
-
-  // 猫咪刚体（参数来自 PetSpec）
-  const catBody = Bodies.circle(NOTCH_CX, NOTCH_H, PET_R, {
-    restitution: PET_PHYSICS.restitution,
-    friction: PET_PHYSICS.friction,
-    frictionAir: PET_PHYSICS.frictionAir,
-    density: PET_PHYSICS.density,
-    // 碎片与 catBody 不互相碰撞（避免猫被自己的碎片冲飞）
-    collisionFilter: { category: 0x0001, mask: 0x0002 },
-  });
-
-  // 碎片刚体管理
-  const shards = []; // [{ body, dom }]
-  const SHARD_CATEGORY = 0x0004;
-  const SHARD_MASK = 0x0002; // 只与地面/墙碰
-  const contentShakeWrap = document.getElementById('contentShakeWrap');
-  const crackLayer = document.getElementById('crackLayer');
-
-  // ===== matter 主循环（手动 tick，不用 Render） =====
-  let physicsActive = false;
-  let lastTick = performance.now();
-
-  function tick(now) {
-    const dt = Math.min(now - lastTick, 33);
-    lastTick = now;
-    if (physicsActive) {
-      Engine.update(engine, dt);
-      // 同步 body 位置到 3D 渲染器（如果已注入）
-      const bx = catBody.position.x;
-      const by = catBody.position.y;
-      const bAngle = catBody.angle;
-      // CSS 定位用于虚拟碰撞参考（petCat div 不可见，仅用于 bubble 追踪）
-      petCat.style.transform =
-        'translate(' + (bx - PET_R).toFixed(1) + 'px, ' + (by - PET_R).toFixed(1) + 'px) rotate(' + bAngle.toFixed(3) + 'rad)';
-      // 3D 渲染器位置同步
-      if (window.__pet3DSetPosition) {
-        window.__pet3DSetPosition(bx, by, bAngle);
-      }
-      // 气泡跟随
-      if (bubble.classList.contains('visible')) {
-        bubble.style.left = bx.toFixed(1) + 'px';
-        bubble.style.top = (by - PET_R - 14) + 'px';
-      }
-      // 同步碎片位置
-      for (let i = 0; i < shards.length; i++) {
-        const s = shards[i];
-        s.dom.style.transform =
-          'translate(' + (s.body.position.x - s.halfW).toFixed(1) + 'px, ' +
-          (s.body.position.y - s.halfH).toFixed(1) + 'px) rotate(' + s.body.angle.toFixed(3) + 'rad)';
-      }
-    }
-    requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-
-  // ===== 暴力六段时间轴（蓄力 → 掉落 → 砸屏 → 碎裂 → 吐字 → 归位）=====
-  let alertBusy = false;
-
-  // ----- helper: 内容层震屏（不动 BrowserWindow，防白闪）-----
-  function triggerShake(px, durationMs) {
-    contentShakeWrap.style.setProperty('--shake-px', String(px));
-    contentShakeWrap.classList.remove('smash-shake-x');
-    void contentShakeWrap.offsetWidth; // reflow 以重启动画
-    contentShakeWrap.style.animationDuration = durationMs + 'ms';
-    contentShakeWrap.classList.add('smash-shake-x');
-    setTimeout(function() {
-      contentShakeWrap.classList.remove('smash-shake-x');
-    }, durationMs + 20);
-  }
-
-  // ----- helper: 添加一条裂纹到屏幕（每次砸击叠加一根）-----
-  function addCrackLine(originX, originY) {
-    const line = document.createElement('div');
-    line.className = 'crack-line';
-    const length = 80 + Math.random() * 220;
-    const angle = Math.random() * Math.PI * 2;
-    line.style.left = originX + 'px';
-    line.style.top = originY + 'px';
-    line.style.width = length.toFixed(1) + 'px';
-    line.style.transform = 'rotate(' + angle.toFixed(3) + 'rad)';
-    crackLayer.appendChild(line);
-    crackLayer.classList.add('visible');
-  }
-
-  // ----- helper: 扩散圈（狮子 roar / 飞龙 fire shockwave）-----
-  function spawnShockwave(x, y, fireStyle) {
-    const wave = document.createElement('div');
-    wave.className = 'shockwave' + (fireStyle ? ' fire-shockwave' : '');
-    wave.style.left = x + 'px';
-    wave.style.top = y + 'px';
-    wave.style.width = '40px';
-    wave.style.height = '40px';
-    document.body.appendChild(wave);
-    requestAnimationFrame(function() { wave.classList.add('active'); });
-    setTimeout(function() { wave.remove(); }, 800);
-  }
-
-  // ----- helper: 火球抛物线（飞龙）-----
-  function spawnFireball(fromX, fromY, toX, toY, durationMs) {
-    const fb = document.createElement('div');
-    fb.className = 'fireball';
-    fb.style.left = fromX + 'px';
-    fb.style.top = fromY + 'px';
-    document.body.appendChild(fb);
-    const startTs = performance.now();
-    function step(now) {
-      const t = Math.min(1, (now - startTs) / durationMs);
-      const x = fromX + (toX - fromX) * t;
-      // 抛物线：高度 = 4 * h * t * (1 - t)
-      const arc = -160 * t * (1 - t);
-      const y = fromY + (toY - fromY) * t + arc;
-      fb.style.left = x.toFixed(1) + 'px';
-      fb.style.top = y.toFixed(1) + 'px';
-      if (t < 1) {
-        requestAnimationFrame(step);
-      } else {
-        fb.classList.add('exploded');
-        spawnShockwave(toX, toY, true);
-        setTimeout(function() { fb.remove(); }, 460);
-      }
-    }
-    requestAnimationFrame(step);
-  }
-
-  // ----- helper: 砸屏序列（按 PET_SIGNATURE.smashCount 调度多次）-----
-  function runSmashSequence() {
-    const count = PET_SIGNATURE.smashCount;
-    const totalMs = PET_TIMELINE.smash;
-    const interval = Math.floor(totalMs / Math.max(count, 1));
-    for (let i = 0; i < count; i++) {
-      setTimeout(function() {
-        const px = catBody.position.x;
-        const py = catBody.position.y;
-        if (PET_SIGNATURE.smashType === 'punch') {
-          // 拳头敲：catBody.applyForce 短暂向下冲击 + 震屏 + 裂纹
-          Body.applyForce(catBody, { x: px, y: py }, { x: 0, y: 0.012 });
-          triggerShake(PET_SIGNATURE.shakePx, 80);
-          addCrackLine(px, py + PET_R);
-        } else if (PET_SIGNATURE.smashType === 'roar') {
-          // 咆哮震波：扩散圈 + 强震屏 + 裂纹
-          spawnShockwave(px, py + PET_R, false);
-          triggerShake(PET_SIGNATURE.shakePx, 120);
-          addCrackLine(px, py + PET_R);
-        } else if (PET_SIGNATURE.smashType === 'fireball') {
-          // 火球：从龙口喷向地面随机偏移点
-          const targetX = px + (Math.random() - 0.5) * 200;
-          const targetY = py + 80 + Math.random() * 60;
-          spawnFireball(px, py, targetX, targetY, 480);
-          setTimeout(function() {
-            triggerShake(PET_SIGNATURE.shakePx, 100);
-            addCrackLine(targetX, targetY);
-          }, 480);
-        }
-      }, i * interval + 60);
-    }
-    // 狮子专属：落地额外触发一次大型咆哮震波
-    if (PET_SIGNATURE.hasShockwave) {
-      setTimeout(function() {
-        spawnShockwave(catBody.position.x, catBody.position.y + PET_R, false);
-      }, 0);
-    }
-  }
-
-  // ----- helper: 创建碎屏碎片（matter.js 刚体 + DOM）-----
-  function spawnShards() {
-    const centerX = catBody.position.x;
-    const centerY = catBody.position.y;
-    const count = 16;
-    for (let i = 0; i < count; i++) {
-      const w = 18 + Math.random() * 28;
-      const h = 18 + Math.random() * 28;
-      const sx = centerX + (Math.random() - 0.5) * 240;
-      const sy = centerY + (Math.random() - 0.5) * 80;
-      const body = Bodies.rectangle(sx, sy, w, h, {
-        restitution: 0.45,
-        friction: 0.10,
-        frictionAir: 0.012,
-        density: 0.0006,
-        angle: Math.random() * Math.PI * 2,
-        collisionFilter: { category: SHARD_CATEGORY, mask: SHARD_MASK },
-      });
-      // 给随机爆炸初速度
-      const ang = Math.random() * Math.PI * 2;
-      const sp = 6 + Math.random() * 8;
-      Body.setVelocity(body, { x: Math.cos(ang) * sp, y: Math.sin(ang) * sp - 4 });
-      Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.3);
-      const dom = document.createElement('div');
-      dom.className = 'shard';
-      dom.style.width = w.toFixed(1) + 'px';
-      dom.style.height = h.toFixed(1) + 'px';
-      document.body.appendChild(dom);
-      shards.push({ body: body, dom: dom, halfW: w / 2, halfH: h / 2 });
-      World.add(world, body);
-    }
-  }
-
-  // ----- helper: 清理碎片（World.remove + DOM 删除，防内存泄漏）-----
-  function cleanupShards() {
-    for (let i = 0; i < shards.length; i++) {
-      try { World.remove(world, shards[i].body); } catch (e) {}
-      try { shards[i].dom.remove(); } catch (e) {}
-    }
-    shards.length = 0;
-    // 清理裂纹层
-    while (crackLayer.firstChild) crackLayer.removeChild(crackLayer.firstChild);
-    crackLayer.classList.remove('visible');
-  }
-
-  // ----- helper: 显示气泡（飞龙带 fire-aura）-----
-  function showBubble(emoji, message, level) {
-    bubbleEmoji.textContent = emoji || '🐱';
-    // 优先用 message，留空时从 PET_PHRASES 随机一条芬芳
-    const text = (message && message.trim().length > 0)
-      ? message
-      : PET_PHRASES[Math.floor(Math.random() * PET_PHRASES.length)];
-    bubbleText.textContent = text;
-    let cls = 'pet-bubble level-' + level;
-    if (PET_SIGNATURE.hasFireAura) cls += ' fire-aura';
-    bubble.className = cls;
-    bubble.classList.add('visible');
-    bubble.style.left = catBody.position.x + 'px';
-    bubble.style.top = (catBody.position.y - PET_R - 14) + 'px';
-  }
-
-  // ----- 主时间轴 -----
-  function startAlertSequence(emoji, message, level) {
-    if (alertBusy) return;
-    alertBusy = true;
-    level = level || 2;
-
-    const T = PET_TIMELINE;
-    let cursor = 0;
-
-    // 段 1: 蓄力（island.crouch → launch）
-    island.classList.add('crouch');
-    setTimeout(function() {
-      island.classList.remove('crouch');
-      island.classList.add('launch');
-    }, Math.round(T.crouch * 0.7));
-
-    // 段 2: 掉落（island 隐藏 + 3D pet 显现 + 物理 setVelocity）
-    setTimeout(function() {
-      island.classList.remove('launch');
-      island.classList.add('hidden');
-      Body.setPosition(catBody, { x: NOTCH_CX, y: NOTCH_H + 4 });
-      Body.setVelocity(catBody, {
-        x: (Math.random() - 0.5) * 4,
-        y: PET_LEVEL === 4 ? 0.4 : 2.5, // 飞龙轻飘
-      });
-      Body.setAngularVelocity(catBody, (Math.random() - 0.5) * 0.06);
-      if (!world.bodies.includes(catBody)) {
-        World.add(world, catBody);
-      }
-      petCat.classList.add('visible');
-      // 显示 3D 宠物
-      if (window.__pet3DSetVisible) window.__pet3DSetVisible(true);
-      physicsActive = true;
-    }, T.crouch);
-    cursor = T.crouch;
-
-    // 段 3: 砸屏（落地稳定 + 多次砸击）
-    cursor += T.fall;
-    setTimeout(function() {
-      Body.setAngularVelocity(catBody, 0);
-      runSmashSequence();
-    }, cursor);
-
-    // 段 4: 碎裂（撒碎片刚体）
-    cursor += T.smash;
-    setTimeout(function() {
-      spawnShards();
-    }, cursor);
-
-    // 段 5: 吐字芬芳
-    cursor += T.shatter;
-    setTimeout(function() {
-      showBubble(emoji, message, level);
-    }, cursor);
-
-    cursor += T.bubble;
-    setTimeout(function() {
-      bubble.classList.remove('visible');
-    }, cursor);
-
-    // 段 6: 反向起跳 + 清理碎片 + 归位
-    setTimeout(function() {
-      const dx = NOTCH_CX - catBody.position.x;
-      const dy = NOTCH_H - catBody.position.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const speed = Math.min(dist / 60, 18);
-      Body.setVelocity(catBody, {
-        x: (dx / dist) * speed,
-        y: (dy / dist) * speed - 6,
-      });
-    }, cursor);
-
-    setTimeout(function() {
-      cleanupShards();
-      physicsActive = false;
-      // 隐藏 3D 宠物（淡出由渲染器控制）
-      if (window.__pet3DSetVisible) window.__pet3DSetVisible(false);
-      petCat.style.transition = 'transform 0.3s var(--ease-spring-out), opacity 0.25s ease-out';
-      petCat.style.transform =
-        'translate(' + (NOTCH_CX - PET_R) + 'px, ' + (-PET_SIZE) + 'px) scale(0.4)';
-      petCat.style.opacity = '0';
-    }, cursor + Math.round(T.return * 0.7));
-
-    setTimeout(function() {
-      petCat.classList.remove('visible');
-      petCat.style.transition = '';
-      petCat.style.opacity = '';
-      petCat.style.transform = 'translate(-200px, -200px)';
-      island.classList.remove('hidden');
-      // 重置物理状态
-      Body.setPosition(catBody, { x: NOTCH_CX, y: NOTCH_H });
-      Body.setVelocity(catBody, { x: 0, y: 0 });
-      Body.setAngle(catBody, 0);
-      Body.setAngularVelocity(catBody, 0);
-      alertBusy = false;
-    }, cursor + T.return);
-  }
-
   // ===== Public API =====
   window.setCatState = function(catState) {
-    const cats = document.querySelectorAll('.cat');
+    var cats = document.querySelectorAll('.cat');
     cats.forEach(function(cat) {
       cat.classList.remove('alert', 'happy', 'sleepy');
       if (catState === 'focus' || catState === 'alert') cat.classList.add('alert');
@@ -1537,7 +994,7 @@ html, body {
   };
 
   window.updateFocusTimer = function(remaining, total, elapsedToday) {
-    if (currentState !== 'focus' && !alertBusy) {
+    if (currentState !== 'focus' && currentState !== 'alert') {
       setIslandState('focus');
     }
     var mins = Math.floor(remaining / 60);
@@ -1553,16 +1010,31 @@ html, body {
     window.setCatState('focus');
   };
 
-  // 通知 alert：触发桌面灵宠跳出 + 气泡
+  // 通知展示：展开黑框显示通知内容，定时收回
   window.showAlert = function(emoji, message, level) {
-    startAlertSequence(emoji, message, level || 2);
+    level = level || 2;
+    if (alertTimer) { clearTimeout(alertTimer); alertTimer = null; }
+
+    alertEmoji.textContent = emoji || '🐱';
+    alertMessage.textContent = message || '';
+    alertLevel.className = 'alert-level level-' + level;
+
+    setIslandState('alert');
+
+    alertTimer = setTimeout(function() {
+      alertTimer = null;
+      setIslandState('idle');
+    }, 4500);
   };
+
   window.expand = function(emoji, message) {
     window.showAlert(emoji, message, 2);
   };
-  // showPanel/collapse 在新形态下退化为空操作（保留 API 兼容）
   window.showPanel = function() { /* deprecated */ };
-  window.collapse = function() { /* deprecated, alert 自带回收 */ };
+  window.collapse = function() {
+    if (alertTimer) { clearTimeout(alertTimer); alertTimer = null; }
+    setIslandState('idle');
+  };
 
   window.updateStats = function(focusTime) {
     document.getElementById('idleStats').textContent = focusTime;
@@ -1572,7 +1044,7 @@ html, body {
   document.getElementById('focusRing').style.strokeDasharray = CIRCUMFERENCE.toFixed(2);
   document.getElementById('focusRing').style.strokeDashoffset = '0';
 
-  // Theme API: called from main process via executeJavaScript
+  // Theme API
   window.setTheme = function(isDark) {
     if (isDark) {
       document.documentElement.classList.remove('theme-light');
@@ -1586,13 +1058,10 @@ html, body {
 </html>`;
 }
 
-/** 当前 PetSpec 总时长（ms）— 用于计算队列缓冲 */
-function getCurrentPetTotalMs(): number {
-  const t = getPetSpec(currentPetLevel).timeline;
-  return t.crouch + t.fall + t.smash + t.shatter + t.bubble + t.return;
-}
+/** 灵动岛通知展开时长（alert 4.5s 展示 + 200ms 缓冲） */
+const ALERT_DISPLAY_MS = 4700;
 
-/** 桌面灵宠通知：触发猫咪跳出+砸屏+碎裂+气泡+跳回完整循环（时长按当前 PetSpec 动态） */
+/** 灵动岛通知：展开黑框显示通知内容，定时收回 */
 function expandNotchWithAlert(alert: CatAlert): void {
   if (!notchWindow || notchWindow.isDestroyed()) {
     createNotchWindow();
@@ -1606,29 +1075,28 @@ function expandNotchWithAlert(alert: CatAlert): void {
     return;
   }
 
-  // 注入 showAlert：HTML 内的 startAlertSequence 自带六段完整时间轴
+  // 注入 showAlert：HTML 内展开黑框 → 显示 emoji+文字 → 定时收回
   const escapedMsg = alert.message.replace(/'/g, "\\'").replace(/\n/g, ' ');
   const escapedEmoji = alert.emoji.replace(/'/g, "\\'");
   notchWindow.webContents.executeJavaScript(
     `showAlert('${escapedEmoji}', '${escapedMsg}', ${alert.level})`
   ).catch(() => {});
 
-  // 总时长 + 200ms 缓冲，按当前灵宠等级动态计算（Lv1 ~8.2s / Lv4 ~12.3s）
-  const bufferMs = getCurrentPetTotalMs() + 200;
+  // 4.7s 后处理队列中的下一条
   notchExpandTimer = setTimeout(() => {
     notchExpandTimer = null;
     if (notchAlertQueue.length > 0) {
       const next = notchAlertQueue.shift()!;
       expandNotchWithAlert(next);
     }
-  }, bufferMs);
+  }, ALERT_DISPLAY_MS);
 }
 
-/** 触发灵宠变身：3D宠物蓄力动画 → morphing → 占3/4屏大型灵宠（Three.js WebGL + GSAP 动画）*/
-async function triggerSpiritPet(): Promise<void> {
+/** 触发灵宠变身：cat.glb 从屏幕底部飞入中央 + 口吐气泡显示通知内容（Three.js + GSAP）*/
+async function triggerSpiritPet(alert: CatAlert): Promise<void> {
   if (!notchWindow || notchWindow.isDestroyed()) {
     createNotchWindow();
-    setTimeout(() => triggerSpiritPet(), 400);
+    setTimeout(() => triggerSpiritPet(alert), 400);
     return;
   }
 
@@ -1663,40 +1131,15 @@ async function triggerSpiritPet(): Promise<void> {
     return;
   }
 
-  // 触发 3D 宠物蓄力动画（颤抖+发光+缩小），完成后再启动 spirit-pet morph
-  const chargeDuration = spiritSpec.morphTimeline.charge;
-  const chargeJS = `
-    (function() {
-      if (window.__pet3DCharge && window.__pet3DActive) {
-        window.__pet3DSetVisible && window.__pet3DSetVisible(true);
-        window.__pet3DCharge(${chargeDuration}, function() {
-          // charge 完成后隐藏 petCat 参考体
-          var petEl = document.getElementById('petCat');
-          if (petEl) petEl.style.opacity = '0';
-        });
-      } else {
-        // 3D 渲染器未就绪，直接隐藏 petCat
-        var petEl = document.getElementById('petCat');
-        if (petEl) {
-          petEl.style.transition = 'opacity 0.3s';
-          petEl.style.opacity = '0';
-        }
-      }
-    })();
-  `;
-  notchWindow.webContents.executeJavaScript(chargeJS).catch(() => {});
-
-  // 在蓄力动画结束后注入 spirit-pet morph 动画
+  // 直接注入灵宠飞入动画（不再依赖 pet3D 蓄力，灵宠从底部直接飞入）
   const modelBase64 = loadSpiritModelData(currentPetLevel);
-  setTimeout(() => {
-    if (!notchWindow || notchWindow.isDestroyed()) return;
-    const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec, modelBase64);
-    notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
-      console.error('[SpiritPet] executeJavaScript failed:', err);
-    });
-  }, chargeDuration);
+  const bubble = { emoji: alert.emoji, message: alert.message };
+  const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec, modelBase64, bubble);
+  notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
+    console.error('[SpiritPet] executeJavaScript failed:', err);
+  });
 
-  console.log(`[SpiritPet] triggered: Lv${currentPetLevel} ${spiritSpec.spiritName} (charge=${chargeDuration}ms + ${getSpiritPetDuration(currentPetLevel)}ms)`);
+  console.log(`[SpiritPet] triggered: Lv${currentPetLevel} ${spiritSpec.spiritName} (${getSpiritPetDuration(currentPetLevel)}ms)`);
 }
 
 /** 切换灵宠等级：销毁现有 notchWindow → 200ms 后用新 PetSpec 重建（避免 reload 白闪）*/

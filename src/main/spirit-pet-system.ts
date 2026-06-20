@@ -92,7 +92,8 @@ export function buildSpiritPetInlineJS(
   screenW: number,
   screenH: number,
   spec: SpiritPetMorphSpec,
-  modelBase64: string
+  modelBase64: string,
+  bubble: { emoji: string; message: string }
 ): string {
   return `
 (function() {
@@ -116,6 +117,7 @@ export function buildSpiritPetInlineJS(
   const SCREEN_H = ${screenH};
   const SPEC = ${JSON.stringify(spec)};
   const MODEL_BASE64 = '${modelBase64}';
+  const BUBBLE = ${JSON.stringify(bubble)};
 
   // 计算灵宠目标尺寸
   const TARGET_SIZE = Math.min(SCREEN_W, SCREEN_H) * SPEC.screenRatio;
@@ -125,6 +127,44 @@ export function buildSpiritPetInlineJS(
   canvas.id = 'spiritPetCanvas';
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999;background:transparent;';
   document.body.appendChild(canvas);
+
+  // ===== 口吐气泡（DOM 层，飞入后在猫嘴部上方弹出通知内容）=====
+  const bubbleEl = document.createElement('div');
+  bubbleEl.id = 'spiritBubble';
+  bubbleEl.style.cssText =
+    'position:absolute;left:50%;top:50%;transform:translate(-50%,-100%) scale(0);' +
+    'transform-origin:50% 110%;opacity:0;z-index:10000;pointer-events:none;' +
+    'max-width:260px;min-width:120px;padding:12px 18px;border-radius:18px;' +
+    'background:#FFFFFF;color:#0F172A;font:500 15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;' +
+    'box-shadow:0 12px 36px rgba(0,0,0,0.28),0 4px 12px rgba(0,0,0,0.12);' +
+    'display:flex;align-items:center;gap:10px;will-change:transform,opacity;' +
+    'transition:transform 0.4s cubic-bezier(0.175,0.885,0.32,1.275),opacity 0.3s ease-out;';
+  const bubbleEmoji = document.createElement('span');
+  bubbleEmoji.style.cssText = 'font-size:22px;flex-shrink:0;';
+  bubbleEmoji.textContent = BUBBLE.emoji || '🐱';
+  const bubbleText = document.createElement('span');
+  bubbleText.style.cssText = 'flex:1;word-break:break-word;';
+  bubbleText.textContent = BUBBLE.message || '';
+  bubbleEl.appendChild(bubbleEmoji);
+  bubbleEl.appendChild(bubbleText);
+  document.body.appendChild(bubbleEl);
+  // 气泡位置：模型中心(屏幕中央)正上方，模型半高之上
+  const bubbleOffsetY = TARGET_SIZE * 0.5 + 24;
+  function positionBubble() {
+    bubbleEl.style.left = (SCREEN_W / 2) + 'px';
+    bubbleEl.style.top = (SCREEN_H / 2 - bubbleOffsetY) + 'px';
+  }
+  positionBubble();
+  function showBubble() {
+    positionBubble();
+    bubbleEl.style.opacity = '1';
+    bubbleEl.style.transform = 'translate(-50%,-100%) scale(1)';
+  }
+  function hideBubble() {
+    bubbleEl.style.opacity = '0';
+    bubbleEl.style.transform = 'translate(-50%,-100%) scale(0)';
+  }
+  hideBubble();
 
   const renderer = new THREE.WebGLRenderer({
     canvas: canvas,
@@ -373,13 +413,6 @@ export function buildSpiritPetInlineJS(
 
     const T = SPEC.morphTimeline;
 
-    // 隐藏 Q版 pet
-    const petEl = document.getElementById('petCat');
-    if (petEl) {
-      petEl.style.transition = 'opacity 0.3s';
-      petEl.style.opacity = '0';
-    }
-
     // 直接开始（charge 延迟已在主进程 setTimeout 处理）
     modelGroup.visible = true;
     modelGroup.userData.targetScale = 0.1;
@@ -427,11 +460,17 @@ export function buildSpiritPetInlineJS(
         ease: 'power2.in',
       }, T.grow * 0.6 / 1000);
 
+      // Phase 2b: 口吐气泡（飞入完成后弹出通知内容）
+      tl.call(function() { showBubble(); }, [], T.grow / 1000);
+
       // Phase 3: 展示 idle（保持一段时间）
       tl.to({}, { duration: T.display / 1000 });
 
       // 收缩时间轴
       const shrinkTimeline = gsap.timeline({ paused: true, onComplete: cleanup });
+
+      // 收缩前先收起气泡
+      shrinkTimeline.call(function() { hideBubble(); }, [], 0);
 
       shrinkTimeline.to(ambientMaterial.uniforms.uOpacity, {
         value: 0,
@@ -458,11 +497,8 @@ export function buildSpiritPetInlineJS(
   // ===== 清理函数 =====
   function cleanup() {
     animating = false;
-    const petEl = document.getElementById('petCat');
-    if (petEl) {
-      petEl.style.opacity = '';
-      petEl.style.transition = '';
-    }
+    hideBubble();
+    if (bubbleEl && bubbleEl.parentNode) bubbleEl.parentNode.removeChild(bubbleEl);
     if (mixer) mixer.stopAllAction();
     scene.traverse(function(obj) {
       if (obj.geometry) obj.geometry.dispose();

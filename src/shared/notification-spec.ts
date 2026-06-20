@@ -39,9 +39,9 @@ export function classifyCatAlert(alert: CatAlert): NotificationCategory {
 }
 
 /**
- * 根据灵宠等级选择 3D 模型文件（cat.glb / dragon.glb 二选一）。
- * 灵宠通知仅使用这两种模型：低档(Lv1/Lv2)→猫，高档(Lv3/Lv4)→飞龙。
+ * 灵宠模式仅保留一只 3D 小猫（cat.glb），全等级统一。
+ * dragon.glb / fox.glb 不再被灵宠系统引用（文件保留）。
  */
-export function getSpiritModelFile(level: PetLevel): 'cat.glb' | 'dragon.glb' {
-  return (level <= 2) ? 'cat.glb' : 'dragon.glb';
+export function getSpiritModelFile(_level: PetLevel): 'cat.glb' {
+  return 'cat.glb';
 }

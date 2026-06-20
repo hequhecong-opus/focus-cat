@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   AgentTaskAnalysis, AgentTaskEntry, AgentTaskDetail, ProjectTaskGroup,
+  AgentTaskSummary,
   DailyTaskAnalysis, DailyTaskSummary, DailyTaskContribution,
   DAILY_SATURATION_MINUTES,
 } from '../../shared/types';
@@ -21,11 +22,14 @@ const STATUS_CONFIG: Record<string, { emoji: string; label: string; className: s
 type TabKey = 'overview' | 'daily';
 
 export function AgentTaskPage() {
-  // 进入页面时同步读取本地缓存：有缓存则瞬间渲染上次数据，无缓存则渲染骨架屏。
-  // 缓存只决定"首屏看到什么"，最新数据始终由后台 loadData 异步拉取后无缝替换。
+  // 进入页面时同步读取本地缓存：有缓存则瞬间渲染上次数据。
+  // 缓存只决定"首屏看到什么"，最新数据始终由后台异步拉取后无缝替换。
   const [cache] = useState<AgentTaskCache | null>(() => loadAgentTaskCache());
   const [analysis, setAnalysis] = useState<AgentTaskAnalysis | null>(cache?.analysis ?? null);
   const [dailyAnalysis, setDailyAnalysis] = useState<DailyTaskAnalysis | null>(cache?.dailyAnalysis ?? null);
+  // 无缓存首屏的"快速摘要"：getAgentTaskSummary() 不走 LLM，毫秒级返回任务数/状态/时长。
+  // analysis（含 LLM 项目归类）到达前用它先撑起常规数据，analysis 到后无缝替换。
+  const [fastSummary, setFastSummary] = useState<AgentTaskSummary | null>(null);
   // 后台刷新状态：mount 时始终先发起一次后台刷新（从缓存渲染的同时静默拉新）。
   const [refreshing, setRefreshing] = useState(true);
   const [cachedAt, setCachedAt] = useState<number | null>(cache?.cachedAt ?? null);
@@ -33,6 +37,17 @@ export function AgentTaskPage() {
   const [filterProject, setFilterProject] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
 
+  // 快速加载：不走 LLM，先拿到常规数据（任务数/状态/时长）秒级渲染。
+  const loadFastSummary = useCallback(async () => {
+    try {
+      const summary = await window.focusCatApi.getAgentTaskSummary();
+      setFastSummary(summary);
+    } catch (error) {
+      console.error('Failed to load agent task summary:', error);
+    }
+  }, []);
+
+  // 完整加载：含 LLM 项目归类 + 每日产能。后台异步，不阻塞首屏。
   const loadData = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -46,6 +61,8 @@ export function AgentTaskPage() {
       setCachedAt(now);
       // 持久化缓存，供下次进入时即时渲染
       saveAgentTaskCache(a, d, now);
+      // 完整数据已到，快速摘要不再需要
+      setFastSummary(null);
     } catch (error) {
       console.error('Failed to load agent task analysis:', error);
     } finally {
@@ -54,19 +71,24 @@ export function AgentTaskPage() {
   }, []);
 
   useEffect(() => {
-    // 后台异步刷新：不阻塞首屏。30s 轮询保持数据新鲜。
+    // 无缓存时立即拉快速摘要（秒出常规数据），有缓存则缓存已够快，跳过。
+    if (!cache) loadFastSummary();
+    // 后台异步拉完整分析（含 LLM），30s 轮询保持新鲜。
     loadData();
     const timer = setInterval(() => loadData(), 30000);
     return () => clearInterval(timer);
-  }, [loadData]);
+  }, [loadData, loadFastSummary, cache]);
 
-  // 首次且无缓存：渲染骨架屏，而非硬邦邦的"加载中"空白页。
-  // 有缓存时 analysis 非 null，直接进入正常渲染分支。
-  if (!analysis) {
+  // 渲染优先级：完整分析（缓存或已加载）> 快速摘要（无 LLM）> 骨架屏（啥都没有）
+  const displayAnalysis = analysis ?? (fastSummary ? synthesizePartialAnalysis(fastSummary) : null);
+  // 是否处于"已有常规数据、LLM 项目分类仍在后台进行"的过渡态
+  const classifying = !analysis && !!fastSummary;
+
+  if (!displayAnalysis) {
     return <AgentTaskSkeleton />;
   }
 
-  if (analysis.summary.totalTasks === 0 && !refreshing) {
+  if (displayAnalysis.summary.totalTasks === 0 && !refreshing) {
     return (
       <div>
         <h1 className="page-title">Agent 任务</h1>
@@ -80,8 +102,8 @@ export function AgentTaskPage() {
     );
   }
 
-  const { overallStats, projectGroups, taskDetails } = analysis;
-  const tasks = analysis.summary.tasks;
+  const { overallStats, projectGroups, taskDetails } = displayAnalysis;
+  const tasks = displayAnalysis.summary.tasks;
 
   const filteredTasks = filterProject
     ? tasks.filter(task => {
@@ -98,9 +120,11 @@ export function AgentTaskPage() {
           <p className="page-subtitle">智能监控你的 Agent 伙伴们</p>
         </div>
         <div className="at-refresh-area">
-          {cachedAt && !refreshing && (
+          {classifying ? (
+            <span className="at-cache-age">正在分类项目…</span>
+          ) : cachedAt && !refreshing ? (
             <span className="at-cache-age">上次更新 {formatCacheAge(cachedAt)}</span>
-          )}
+          ) : null}
           <button className="btn-small" onClick={() => loadData()} disabled={refreshing} style={{ marginTop: 4 }}>
             {refreshing ? '刷新中...' : '刷新'}
           </button>
@@ -143,7 +167,7 @@ export function AgentTaskPage() {
       )}
 
       {activeTab === 'daily' && (
-        <DailyProductivityTab analysis={dailyAnalysis} />
+        <DailyProductivityTab analysis={dailyAnalysis} loading={classifying || refreshing} />
       )}
     </div>
   );
@@ -396,16 +420,60 @@ function formatStartTime(timeStr: string): string {
   return `${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
 }
 
+// "2026-06-10 13:01:30" → epoch ms（与主进程 parseTimeToMs 对齐）
+function parseTimeToMs(timeStr: string): number {
+  if (!timeStr) return 0;
+  const ms = new Date(timeStr.replace(' ', 'T')).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+/**
+ * 无缓存首屏时，用快速摘要（不走 LLM）合成一份"部分分析"撑起常规数据展示：
+ * - 任务数 / 状态 / 成功率 / 时长 / 开始时间 全部可用（从 INDEX.md 扫描即可得到）
+ * - projectGroups 留空（项目分布需 LLM 归类，后台到货后无缝补上）
+ * - taskDetails 的 projectName 置空（任务卡不显示项目标签）、lastCheckpoint 置空（展开显示"暂无"）
+ * 完整 analysis 到达后由组件优先级替换，用户感知为"先有数据→项目分类随后补上"。
+ */
+function synthesizePartialAnalysis(summary: AgentTaskSummary): AgentTaskAnalysis {
+  const { tasks } = summary;
+  const now = Date.now();
+
+  const taskDetails: AgentTaskDetail[] = tasks.map(task => {
+    const startMs = parseTimeToMs(task.startTime);
+    const endMs = task.endTime ? parseTimeToMs(task.endTime) : now;
+    const durationMinutes = startMs > 0 ? Math.round((endMs - startMs) / 60000) : 0;
+    return { taskId: task.taskId, projectName: '', durationMinutes, lastCheckpoint: null };
+  });
+
+  const completedTasks = tasks.filter(t => t.status === '运行成功' || t.status === '部分成功');
+  const completedDurations = taskDetails
+    .filter(d => completedTasks.some(t => t.taskId === d.taskId))
+    .map(d => d.durationMinutes);
+  const allDurations = taskDetails.map(d => d.durationMinutes).filter(d => d > 0);
+
+  const overallStats = {
+    totalTasks: tasks.length,
+    successRate: tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0,
+    avgDurationMinutes: completedDurations.length > 0
+      ? Math.round(completedDurations.reduce((a, b) => a + b, 0) / completedDurations.length)
+      : 0,
+    longestTaskMinutes: allDurations.length > 0 ? Math.max(...allDurations) : 0,
+    totalWorkMinutes: allDurations.reduce((a, b) => a + b, 0),
+  };
+
+  return { summary, projectGroups: [], overallStats, taskDetails };
+}
+
 // ===== 每日产能 Tab =====
 
-function DailyProductivityTab({ analysis }: { analysis: DailyTaskAnalysis | null }) {
+function DailyProductivityTab({ analysis, loading }: { analysis: DailyTaskAnalysis | null; loading?: boolean }) {
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
 
   if (!analysis || analysis.dailySummaries.length === 0) {
     return (
       <div className="empty-state">
         <div className="empty-emoji">📅</div>
-        <p>暂无每日数据</p>
+        <p>{loading ? '正在统计每日产能…' : '暂无每日数据'}</p>
       </div>
     );
   }

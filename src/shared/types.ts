@@ -450,6 +450,13 @@ export interface CatAlert {
   message: string;
   emoji: string;
   timestamp: number;
+  /**
+   * 通知分类（可选）。
+   * - 缺省：按 level 自动分类（见 shared/notification-spec.ts 的 classifyCatAlert）
+   * - 'normal' / 'spirit'：显式 override，强制走对应通知路径
+   * 引用 notification-spec 中的 NotificationCategory 类型需避免循环依赖，故此处用联合字面量。
+   */
+  category?: 'normal' | 'spirit';
 }
 
 /** 应用设置 */

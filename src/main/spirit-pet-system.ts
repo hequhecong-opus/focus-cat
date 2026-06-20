@@ -147,6 +147,17 @@ export function buildSpiritPetInlineJS(
   camera.position.set(0, 0, TARGET_SIZE * 1.6);
   camera.lookAt(0, 0, 0);
 
+  // ===== 飞入路径参数（3D 世界坐标）=====
+  // 灵宠从屏幕底部飞入到屏幕中央：用相机 fov + camZ 推算 z=0 平面上的可见半高，
+  // 进而得到"屏幕底部之外"对应的世界坐标 Y。
+  const FLY_FOV = 45;
+  const FLY_CAM_Z = TARGET_SIZE * 1.6;
+  const HALF_VISIBLE_H = Math.tan((FLY_FOV * Math.PI / 180) / 2) * FLY_CAM_Z;
+  // 起飞点：屏幕底部之外再加模型半高缓冲，确保完全从屏幕底部之外飞入
+  const FLY_START_Y = -(HALF_VISIBLE_H + TARGET_SIZE * 0.3);
+  // 当前飞行 Y 偏移（render loop 读取，飞入过程中补间到 0）
+  let currentFlyY = 0;
+
   // ===== 灯光 =====
   // 柔和环境光
   const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
@@ -298,7 +309,7 @@ export function buildSpiritPetInlineJS(
     // 创建容器（用于整体缩放动画）
     modelGroup = new THREE.Group();
     modelGroup.add(model);
-    modelGroup.scale.setScalar(0.05); // 初始超小
+    modelGroup.scale.setScalar(0.1); // 飞入起始缩放（飞行过程中 0.1 → 1.0 边飞边放大）
     modelGroup.visible = false;
     scene.add(modelGroup);
 
@@ -341,8 +352,11 @@ export function buildSpiritPetInlineJS(
       const baseScale = modelGroup.userData.targetScale || 1;
       modelGroup.scale.setScalar(baseScale * breathScale);
 
-      // 轻微上下浮动
-      modelGroup.position.y = Math.sin(elapsed * 0.5) * SPEC.idleAnimation.floatAmp;
+      // 飞入偏移（飞入过程中 currentFlyY: FLY_START_Y → 0）+ 着陆后 idle 浮动
+      const floatY = (currentFlyY > -2)
+        ? Math.sin(elapsed * 0.5) * SPEC.idleAnimation.floatAmp
+        : 0;
+      modelGroup.position.y = currentFlyY + floatY;
 
       // 慢速自转
       modelGroup.rotation.y += delta * 0.15;
@@ -368,7 +382,10 @@ export function buildSpiritPetInlineJS(
 
     // 直接开始（charge 延迟已在主进程 setTimeout 处理）
     modelGroup.visible = true;
-    modelGroup.userData.targetScale = 1;
+    modelGroup.userData.targetScale = 0.1;
+    // 起飞：置于屏幕底部之外，准备飞入
+    currentFlyY = FLY_START_Y;
+    modelGroup.position.y = FLY_START_Y;
 
     const tl = gsap.timeline({
       onComplete: function() {
@@ -376,13 +393,23 @@ export function buildSpiritPetInlineJS(
       }
     });
 
-    // Phase 1: 模型从微小快速生长到全尺寸
+    // Phase 1a: 飞入 — 从屏幕底部飞到屏幕中央（position.y 0.1→1.0 同步放大）
     tl.to(modelGroup.scale, {
       x: 1, y: 1, z: 1,
       duration: T.grow / 1000,
       ease: 'back.out(1.2)',
       onUpdate: function() {
         modelGroup.userData.targetScale = modelGroup.scale.x;
+      }
+    }, 0);
+
+    // Phase 1b: 飞入位置补间（边飞边放大，与 scale 共用同一 timeline 时段）
+    tl.to({ v: currentFlyY }, {
+      v: 0,
+      duration: T.grow / 1000,
+      ease: 'power2.out',
+      onUpdate: function() {
+        currentFlyY = this.targets()[0].v;
       }
     }, 0);
 

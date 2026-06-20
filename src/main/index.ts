@@ -10,6 +10,7 @@ import { getDatabase, closeDatabase } from './database';
 import { CatAlert, FlowState } from '../shared/types';
 import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } from '../shared/pet-spec';
 import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
+import { classifyCatAlert, NotificationCategory } from '../shared/notification-spec';
 import { loadSpiritPetScripts, loadGLTFLoaderBundle, loadSpiritModelData, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
 import { buildPet3DInlineJS } from './pet-3d-renderer';
 
@@ -474,8 +475,15 @@ function createMainWindow(page: string): void {
 }
 
 function showCatNotification(alert: CatAlert): void {
-  // 所有通知统一走灵动岛
-  expandNotchWithAlert(alert);
+  // 通知双模式路由：按分类决定走灵动岛下拉（normal）还是灵宠飞入（spirit）
+  const category: NotificationCategory = classifyCatAlert(alert);
+  if (category === 'spirit') {
+    // 灵宠通知：3D 模型从屏幕底部飞入到屏幕中央（占屏 1/2）
+    triggerSpiritPet();
+  } else {
+    // 普通通知：灵动岛下拉放大模式（此路径完全不受灵宠影响）
+    expandNotchWithAlert(alert);
+  }
 }
 
 // ============================================

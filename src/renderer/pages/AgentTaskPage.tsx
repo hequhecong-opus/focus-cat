@@ -4,6 +4,9 @@ import {
   DailyTaskAnalysis, DailyTaskSummary, DailyTaskContribution,
   DAILY_SATURATION_MINUTES,
 } from '../../shared/types';
+import {
+  loadAgentTaskCache, saveAgentTaskCache, formatCacheAge, AgentTaskCache,
+} from '../utils/agent-task-cache';
 
 const STATUS_CONFIG: Record<string, { emoji: string; label: string; className: string }> = {
   '运行成功': { emoji: '✅', label: '成功', className: 'at-status-success' },
@@ -18,18 +21,20 @@ const STATUS_CONFIG: Record<string, { emoji: string; label: string; className: s
 type TabKey = 'overview' | 'daily';
 
 export function AgentTaskPage() {
-  const [analysis, setAnalysis] = useState<AgentTaskAnalysis | null>(null);
-  const [dailyAnalysis, setDailyAnalysis] = useState<DailyTaskAnalysis | null>(null);
-  const [initialLoading, setInitialLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  // 进入页面时同步读取本地缓存：有缓存则瞬间渲染上次数据，无缓存则渲染骨架屏。
+  // 缓存只决定"首屏看到什么"，最新数据始终由后台 loadData 异步拉取后无缝替换。
+  const [cache] = useState<AgentTaskCache | null>(() => loadAgentTaskCache());
+  const [analysis, setAnalysis] = useState<AgentTaskAnalysis | null>(cache?.analysis ?? null);
+  const [dailyAnalysis, setDailyAnalysis] = useState<DailyTaskAnalysis | null>(cache?.dailyAnalysis ?? null);
+  // 后台刷新状态：mount 时始终先发起一次后台刷新（从缓存渲染的同时静默拉新）。
+  const [refreshing, setRefreshing] = useState(true);
+  const [cachedAt, setCachedAt] = useState<number | null>(cache?.cachedAt ?? null);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [filterProject, setFilterProject] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
 
-  const loadData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setRefreshing(true);
-    }
+  const loadData = useCallback(async () => {
+    setRefreshing(true);
     try {
       const [a, d] = await Promise.all([
         window.focusCatApi.getAgentTaskAnalysis(),
@@ -37,23 +42,31 @@ export function AgentTaskPage() {
       ]);
       setAnalysis(a);
       setDailyAnalysis(d);
+      const now = Date.now();
+      setCachedAt(now);
+      // 持久化缓存，供下次进入时即时渲染
+      saveAgentTaskCache(a, d, now);
     } catch (error) {
       console.error('Failed to load agent task analysis:', error);
     } finally {
-      setInitialLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
+    // 后台异步刷新：不阻塞首屏。30s 轮询保持数据新鲜。
     loadData();
-    const timer = setInterval(() => loadData(true), 30000);
+    const timer = setInterval(() => loadData(), 30000);
     return () => clearInterval(timer);
   }, [loadData]);
 
-  if (initialLoading) return <div className="loading-state">加载中...</div>;
+  // 首次且无缓存：渲染骨架屏，而非硬邦邦的"加载中"空白页。
+  // 有缓存时 analysis 非 null，直接进入正常渲染分支。
+  if (!analysis) {
+    return <AgentTaskSkeleton />;
+  }
 
-  if (!analysis || analysis.summary.totalTasks === 0) {
+  if (analysis.summary.totalTasks === 0 && !refreshing) {
     return (
       <div>
         <h1 className="page-title">Agent 任务</h1>
@@ -84,9 +97,14 @@ export function AgentTaskPage() {
           <h1 className="page-title">Agent 任务</h1>
           <p className="page-subtitle">智能监控你的 Agent 伙伴们</p>
         </div>
-        <button className="btn-small" onClick={() => loadData(true)} disabled={refreshing} style={{ marginTop: 4 }}>
-          {refreshing ? '刷新中...' : '刷新'}
-        </button>
+        <div className="at-refresh-area">
+          {cachedAt && !refreshing && (
+            <span className="at-cache-age">上次更新 {formatCacheAge(cachedAt)}</span>
+          )}
+          <button className="btn-small" onClick={() => loadData()} disabled={refreshing} style={{ marginTop: 4 }}>
+            {refreshing ? '刷新中...' : '刷新'}
+          </button>
+        </div>
       </div>
 
       <div className="at-tabs">
@@ -127,6 +145,66 @@ export function AgentTaskPage() {
       {activeTab === 'daily' && (
         <DailyProductivityTab analysis={dailyAnalysis} />
       )}
+    </div>
+  );
+}
+
+// ===== 骨架屏（首次无缓存时展示，替代阻塞式"加载中"空白）=====
+
+function AgentTaskSkeleton() {
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div>
+          <h1 className="page-title">Agent 任务</h1>
+          <p className="page-subtitle">智能监控你的 Agent 伙伴们</p>
+        </div>
+        <span className="at-skeleton-hint">加载中…</span>
+      </div>
+
+      <div className="at-tabs">
+        <span className="at-skeleton-tab">总览</span>
+        <span className="at-skeleton-tab">每日产能</span>
+      </div>
+
+      {/* 统计行占位 */}
+      <div className="stats-row">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div className="stat-item" key={i}>
+            <div className="at-skeleton at-skeleton-stat-val" />
+            <div className="at-skeleton at-skeleton-stat-label" />
+          </div>
+        ))}
+      </div>
+
+      {/* 项目分布占位 */}
+      <div className="at-section">
+        <div className="at-skeleton at-skeleton-section-title" />
+        <div className="at-project-list">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div className="at-project-row" key={i}>
+              <div className="at-skeleton at-skeleton-project-label" />
+              <div className="at-skeleton at-skeleton-project-bar" />
+              <div className="at-skeleton at-skeleton-project-meta" />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 任务列表占位 */}
+      <div className="at-section">
+        <div className="at-skeleton at-skeleton-section-title" />
+        <div className="at-task-list">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div className="at-task-card" key={i}>
+              <div className="at-task-header">
+                <div className="at-skeleton at-skeleton-task-title" />
+                <div className="at-skeleton at-skeleton-task-meta" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

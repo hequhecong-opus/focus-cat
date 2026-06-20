@@ -45,6 +45,23 @@ function createClient(apiKey: string): OpenAI {
   });
 }
 
+/**
+ * 给 Promise 加超时保护：超时返回 null（不抛错），由调用方走 fallback。
+ * 防止 LLM 调用在 API 慢/挂起时无限期阻塞 IPC，拖死前端"刷新"按钮。
+ */
+function withTimeout<T>(p: Promise<T>, ms: number, label = 'LLM'): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn(`[AIService] ${label} timed out after ${ms}ms, using fallback`);
+      resolve(null);
+    }, ms);
+  });
+  return Promise.race([p, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 /** 分析数据结构 */
 interface DayAnalysisInput {
   date: string;
@@ -957,15 +974,20 @@ export async function classifyAgentTasks(
     const client = createClient(apiKey);
     const userPrompt = `任务列表：\n${taskSummaries.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
 
-    const response = await client.chat.completions.create({
-      model: 'qwen3.7-plus',
-      messages: [
-        { role: 'system', content: TASK_CLASSIFY_SYSTEM_PROMPT },
-        { role: 'user', content: userPrompt },
-      ],
-      max_tokens: 800,
-      temperature: 0.3,
-    });
+    const response = await withTimeout(
+      client.chat.completions.create({
+        model: 'qwen3.7-plus',
+        messages: [
+          { role: 'system', content: TASK_CLASSIFY_SYSTEM_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: 800,
+        temperature: 0.3,
+      }),
+      20000,
+      'classifyAgentTasks',
+    );
+    if (!response) return buildFallbackClassification(taskSummaries);
 
     const content = response.choices[0]?.message?.content;
     if (!content) return buildFallbackClassification(taskSummaries);

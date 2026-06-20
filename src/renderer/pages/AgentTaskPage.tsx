@@ -50,6 +50,9 @@ export function AgentTaskPage() {
   // 完整加载：含 LLM 项目归类 + 每日产能。后台异步，不阻塞首屏。
   const loadData = useCallback(async () => {
     setRefreshing(true);
+    // 防御看门狗：主进程 LLM 已有 20s 超时，这里再兜底 30s 强制解除按钮禁用，
+    // 确保极端情况下"刷新"按钮不会永久卡在"刷新中..."。
+    const watchdog = setTimeout(() => setRefreshing(false), 30000);
     try {
       const [a, d] = await Promise.all([
         window.focusCatApi.getAgentTaskAnalysis(),
@@ -66,6 +69,7 @@ export function AgentTaskPage() {
     } catch (error) {
       console.error('Failed to load agent task analysis:', error);
     } finally {
+      clearTimeout(watchdog);
       setRefreshing(false);
     }
   }, []);

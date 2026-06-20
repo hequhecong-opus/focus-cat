@@ -149,7 +149,15 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
 
   // AgentTask 完整分析（含 LLM 归类 + 统计）
   ipcMain.handle('agent-task:analysis', async () => {
-    return collector.getTaskMonitor().getTaskAnalysis();
+    const t0 = Date.now();
+    try {
+      const r = await collector.getTaskMonitor().getTaskAnalysis();
+      console.log(`[AgentTask] analysis served in ${Date.now() - t0}ms`);
+      return r;
+    } catch (e) {
+      console.error('[AgentTask] analysis failed:', e);
+      throw e;
+    }
   });
 
   // AgentTask 天级别分析（每日产能饱和度）

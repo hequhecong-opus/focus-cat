@@ -94,6 +94,15 @@ export class ReportScheduler {
     // 查询近 7 天日报供 AI 参考（纵向对比+趋势分析）
     const recentReports = getRecentReports(7).filter(r => r.date !== dateStr);
 
+    // 灰度开关（P2-T1）：FRIDAY_DAILY_REPORT_MIGRATED=true 时日报走 friday A 形态 agent loop
+    // （daily-report skill v2 + friday_submit_daily_report）。推 schedule.daily_report 事件触发，
+    // 跳过本地 generateDailyReport。报告写入 friday historical-notes（focus-cat 前端回显留后续 polish）。
+    if (process.env.FRIDAY_DAILY_REPORT_MIGRATED === 'true') {
+      await this.publishDailyReportEvent(dateStr);
+      console.log(`[ReportScheduler] Daily report delegated to friday (A-form) for ${dateStr}`);
+      return;
+    }
+
     const report = await generateDailyReport({
       date: dateStr,
       windowEvents,
@@ -121,6 +130,30 @@ export class ReportScheduler {
 
     if (this.onReportGenerated) {
       this.onReportGenerated(dateStr);
+    }
+  }
+
+  /** 推 schedule.daily_report 事件给 friday，触发 A 形态日报 agent loop（P2-T1 灰度）。失败仅 warn，不阻塞。 */
+  private async publishDailyReportEvent(dateStr: string): Promise<void> {
+    const url = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
+    try {
+      const res = await fetch(`${url}/api/event/publish`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'schedule.daily_report',
+          timestamp: new Date().toISOString(),
+          source: 'focus-cat',
+          location: { directory: process.cwd() },
+          data: { date: dateStr },
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) {
+        console.warn(`[ReportScheduler] friday event/publish HTTP ${res.status}`);
+      }
+    } catch (error) {
+      console.warn('[ReportScheduler] friday daily-report delegation failed:', error);
     }
   }
 

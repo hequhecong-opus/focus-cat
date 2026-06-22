@@ -12,7 +12,8 @@
     "dev": "concurrently \"tsc -p tsconfig.main.json -w\" \"webpack --config webpack.renderer.config.js -w\" \"electron .\"",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "postinstall": "electron-rebuild"
+    "postinstall": "electron-rebuild",
+    "test": "bun test"
   },
   "repository": {
     "type": "git",

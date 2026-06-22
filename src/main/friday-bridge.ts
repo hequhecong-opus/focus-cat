@@ -14,7 +14,6 @@ export interface FridayEventEnvelope {
 /** FridayBridge 配置 */
 export interface FridayBridgeConfig {
   serverUrl: string;
-  password: string;
   enabled: boolean;
 }
 
@@ -41,13 +40,10 @@ export class FridayBridge {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
 
-      const credentials = Buffer.from(`friday:${this.config.password}`).toString('base64');
-
       await fetch(`${this.config.serverUrl}/api/event/publish`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Basic ${credentials}`,
         },
         body: JSON.stringify(event),
         signal: controller.signal,

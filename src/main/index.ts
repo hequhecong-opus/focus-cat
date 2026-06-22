@@ -84,20 +84,18 @@ app.whenReady().then(async () => {
   console.log(`[PetLevel] loaded: Lv${currentPetLevel} (${getPetSpec(currentPetLevel).displayName})`);
 
   // 初始化 FridayBridge
-  const fridayPassword = process.env.FRIDAY_SERVER_PASSWORD || '';
   const fridayServerUrl = 'http://localhost:8090';
   const fridayEnabled = process.env.FRIDAY_BRIDGE_ENABLED !== 'false';
 
   let fridayBridge: FridayBridge | undefined;
-  if (fridayEnabled && fridayPassword) {
+  if (fridayEnabled) {
     fridayBridge = new FridayBridge({
       serverUrl: fridayServerUrl,
-      password: fridayPassword,
       enabled: fridayEnabled,
     });
     console.log('[FridayBridge] Initialized');
   } else {
-    console.log('[FridayBridge] Disabled or no password configured');
+    console.log('[FridayBridge] Disabled');
   }
 
   // 初始化采集器
@@ -183,16 +181,11 @@ app.whenReady().then(async () => {
   // 创建 notch 常驻窗口（灵动岛猫咪）
   createNotchWindow();
 
-  // Friday 反向通知通道：让星期五能调用专注喵灵动岛/灵宠通知
-  if (fridayPassword) {
-    createFridayNotifyServer({
-      password: fridayPassword,
-      port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
-      onNotify: showCatNotification,
-    });
-  } else {
-    console.log('[FridayNotifyServer] skipped: no FRIDAY_SERVER_PASSWORD');
-  }
+  // Friday 反向通知通道：让星期五能调用专注喵灵动岛/灵宠通知（localhost 无鉴权）
+  createFridayNotifyServer({
+    port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
+    onNotify: showCatNotification,
+  });
 
   // 设置猫咪提示处理
   collector.setAlertHandler((alert) => {

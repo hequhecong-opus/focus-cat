@@ -8,7 +8,8 @@
  * 设计要点：
  * - 纯 http 模块，不 import index.ts（避免循环依赖与 Electron 副作用）；
  *   由 index.ts 在 app ready 后注入 onNotify 回调。
- * - 仅监听 127.0.0.1，Basic Auth 复用 FRIDAY_SERVER_PASSWORD，防止本地其他进程误触。
+ * - 仅监听 127.0.0.1（外网不可达）。本地无鉴权——与 friday 的 skipAuthForLocalhost 对齐，
+ *   专注喵日常启动无需配置任何环境变量。
  * - onNotify 为 fire-and-forget：通知是异步渲染，HTTP 立即 200 返回，不阻塞 friday。
  */
 
@@ -33,8 +34,6 @@ interface NotifyRequestBody {
 }
 
 export interface FridayNotifyServerOptions {
-  /** Basic Auth 密码（与 FridayBridge 共用 FRIDAY_SERVER_PASSWORD） */
-  password: string;
   /** 监听端口，默认 8091 */
   port?: number;
   /** 收到合法请求后注入的回调（通常是 showCatNotification） */
@@ -84,9 +83,8 @@ function readJsonBody(req: http.IncomingMessage, res: http.ServerResponse, done:
 }
 
 export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.Server {
-  const { password, onNotify } = opts;
+  const { onNotify } = opts;
   const port = opts.port ?? 8091;
-  const expectedAuth = 'Basic ' + Buffer.from(`friday:${password}`).toString('base64');
 
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/api/cat-notify') {
@@ -95,12 +93,7 @@ export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.
       return;
     }
 
-    if (req.headers.authorization !== expectedAuth) {
-      res.writeHead(401, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'unauthorized' }));
-      return;
-    }
-
+    // localhost-only，无鉴权（与 friday skipAuthForLocalhost 对齐）
     readJsonBody(req, res, (parsed) => {
       const body = typeof parsed.body === 'string' ? parsed.body.trim() : '';
       if (!body) {

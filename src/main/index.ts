@@ -4,6 +4,7 @@ import fs from 'fs';
 import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 import { FridayBridge } from './friday-bridge';
+import { createFridayNotifyServer } from './friday-notify-server';
 import { registerIpcHandlers } from './ipc-handlers';
 import { getApiKey } from './ai-service';
 import { getDatabase, closeDatabase } from './database';
@@ -181,6 +182,17 @@ app.whenReady().then(async () => {
 
   // 创建 notch 常驻窗口（灵动岛猫咪）
   createNotchWindow();
+
+  // Friday 反向通知通道：让星期五能调用专注喵灵动岛/灵宠通知
+  if (fridayPassword) {
+    createFridayNotifyServer({
+      password: fridayPassword,
+      port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
+      onNotify: showCatNotification,
+    });
+  } else {
+    console.log('[FridayNotifyServer] skipped: no FRIDAY_SERVER_PASSWORD');
+  }
 
   // 设置猫咪提示处理
   collector.setAlertHandler((alert) => {

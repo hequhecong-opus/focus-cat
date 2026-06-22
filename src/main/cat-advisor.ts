@@ -270,12 +270,20 @@ export class CatAdvisor extends EventEmitter {
     this.heartbeatPending = false;
 
     const apiKey = await getApiKey();
-    const source = apiKey ? 'LLM' : 'local-fallback';
+    // 灰度开关（P0-T3 / migration-plan §4）：默认关闭，行为不变；
+    // FRIDAY_HEARTBEAT_MIGRATED=true 时心跳决策走 friday C5 /api/inference/heartbeat-decide。
+    const migrated = process.env.FRIDAY_HEARTBEAT_MIGRATED === 'true';
+    const source = migrated ? 'friday' : apiKey ? 'LLM' : 'local-fallback';
     console.log(`[CatAdvisor] Heartbeat start (${source}), context events: ${this.contextEvents.length}`);
 
-    const decision = apiKey
-      ? await this.callLlmForDecisionSafe(apiKey)
-      : this.evaluateLocalFallback();
+    // 迁移后：friday 不可达 / friday 内部失败(ok:false) → 落本地规则 evaluateLocalFallback；
+    //          friday ok:true → 按其决策（shouldAlert=false 静默）。
+    // 未迁移：保持原 LLM/本地降级路径。
+    const decision = migrated
+      ? (await this.callFridayForDecisionSafe()) ?? this.evaluateLocalFallback()
+      : apiKey
+        ? await this.callLlmForDecisionSafe(apiKey)
+        : this.evaluateLocalFallback();
 
     if (!decision) {
       console.log('[CatAdvisor] Heartbeat result: no decision (null)');
@@ -305,6 +313,104 @@ export class CatAdvisor extends EventEmitter {
       console.error('[CatAdvisor] Heartbeat LLM error:', error);
       return null;
     }
+  }
+
+  /**
+   * 迁移路径（P0-T3）：经 friday C5 /api/inference/heartbeat-decide 决策。
+   *
+   * 失败语义（migration-plan §4.3 / contracts C5）：
+   * - friday 不可达 / HTTP 非 2xx / 超时 / ok:false（friday 内部失败）→ 返回 null
+   *   （executeHeartbeat 拿到 null 走 evaluateLocalFallback 本地规则，保证陪伴不黑屏）。
+   * - friday ok:true → 返回 LlmDecision（shouldAlert=false 也算正常决策，静默）。
+   *
+   * 仅在 FRIDAY_HEARTBEAT_MIGRATED=true 时被调用。
+   */
+  private async callFridayForDecisionSafe(): Promise<LlmDecision | null> {
+    const url = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
+    try {
+      const res = await fetch(`${url}/api/inference/heartbeat-decide`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(this.buildHeartbeatContext()),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) {
+        console.warn(`[CatAdvisor] friday heartbeat HTTP ${res.status}, falling back to local rules`);
+        return null;
+      }
+      const body = (await res.json()) as {
+        ok: boolean;
+        result?: { shouldAlert: boolean; level?: number; message?: string; emoji?: string };
+        error?: string;
+      };
+      if (!body.ok || !body.result) {
+        console.warn('[CatAdvisor] friday heartbeat returned ok:false, falling back to local rules:', body.error);
+        return null;
+      }
+      const d = body.result;
+      return {
+        shouldAlert: d.shouldAlert,
+        level: d.level,
+        message: d.message,
+        emoji: d.emoji,
+      };
+    } catch (error) {
+      console.warn('[CatAdvisor] friday heartbeat unreachable, falling back to local rules:', error);
+      return null;
+    }
+  }
+
+  /**
+   * 构造 friday C5 HeartbeatDecideRequest（结构化上下文，镜像 buildContextPrompt 的字段）。
+   * 字段对齐 contracts.md C5 / focus-cat-llm-ip-dossier §4。
+   */
+  private buildHeartbeatContext() {
+    const flowState = this.flowMachine.getState();
+    const flowDuration = Math.round(this.flowMachine.getFlowDurationMinutes());
+    const stateDuration = Math.round(this.flowMachine.getStateDurationMinutes());
+    const now = new Date();
+    const currentTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+
+    const contextEvents = this.contextEvents.slice(-15).map((event) => ({
+      minutesAgo: Math.round((Date.now() - event.timestamp) / 60000),
+      type: event.type,
+      summary: event.summary,
+    }));
+
+    const git = this.pendingGitSnapshot
+      ? {
+          projectName: this.pendingGitSnapshot.projectName,
+          insertions: this.pendingGitSnapshot.uncommittedChanges.insertions,
+          deletions: this.pendingGitSnapshot.uncommittedChanges.deletions,
+          total:
+            this.pendingGitSnapshot.uncommittedChanges.insertions +
+            this.pendingGitSnapshot.uncommittedChanges.deletions,
+        }
+      : null;
+
+    const alertHistory = this.alertHistory.slice(-10).map((record) => ({
+      minutesAgo: Math.round((Date.now() - record.timestamp) / 60000),
+      message: record.message,
+    }));
+
+    return {
+      currentTime,
+      flowState,
+      stateDurationMinutes: stateDuration,
+      flowDurationMinutes: flowState === 'in_flow' ? flowDuration : undefined,
+      systemState: {
+        idleSeconds: this.systemSnapshot.idleSeconds,
+        batteryLevel: this.systemSnapshot.batteryLevel,
+        isCharging: this.systemSnapshot.isCharging,
+        micInUse: this.systemSnapshot.micInUse,
+      },
+      contextEvents,
+      latestInsight: this.latestInsight ?? null,
+      consecutiveEntertainment: this.consecutiveEntertainment,
+      consecutiveErrors: this.consecutiveErrors,
+      pendingGitSnapshot: git,
+      alertHistory,
+    };
   }
 
   /**

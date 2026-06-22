@@ -111,20 +111,24 @@ export class ScreenshotService extends EventEmitter {
 
   /** 执行 VLM 分析并处理队列中的下一张 */
   private async analyzeScreenshot(compressedPath: string): Promise<void> {
-    const apiKey = await getApiKey();
+    // 灰度开关（P1-T1）：FRIDAY_VLM_MIGRATED=true 时截屏 VLM 走 friday C3 /api/inference/vlm-analyze。
+    const vlmMigrated = process.env.FRIDAY_VLM_MIGRATED === 'true';
+    const apiKey = vlmMigrated ? 'friday' : await getApiKey();
     if (!apiKey) {
       this.deleteFile(compressedPath);
       return;
     }
 
     this.isAnalyzing = true;
-    console.log('[ScreenshotService] Analyzing:', compressedPath);
+    console.log(`[ScreenshotService] Analyzing (${vlmMigrated ? 'friday' : 'llm'}):`, compressedPath);
 
     try {
       const imageBuffer = fs.readFileSync(compressedPath);
       const base64Image = imageBuffer.toString('base64');
 
-      const insight = await this.analyzeWithVlm(apiKey, base64Image);
+      const insight = vlmMigrated
+        ? await this.analyzeWithFriday(base64Image)
+        : await this.analyzeWithVlm(apiKey, base64Image);
 
       insertScreenshotInsight(insight);
       this.latestInsight = insight;
@@ -150,6 +154,34 @@ export class ScreenshotService extends EventEmitter {
         this.analyzeScreenshot(pending.compressedPath);
       }
     }
+  }
+
+  /** 迁移路径（P1-T1）：截屏 VLM 走 friday C3 /api/inference/vlm-analyze。失败抛错由 analyzeScreenshot catch 吞（与本地 VLM 一致）。 */
+  private async analyzeWithFriday(base64Image: string): Promise<ScreenshotInsight> {
+    const url = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
+    const recentInsights = this.recentInsights.slice(-5).map((i) => ({
+      time: new Date(i.timestamp).toLocaleTimeString('zh-CN', { hour12: false }),
+      activity: i.primaryActivity,
+      detail: i.activityDetail,
+      project: i.projectName,
+    }));
+    const res = await fetch(`${url}/api/inference/vlm-analyze`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        image: { mediaType: 'image/jpeg', data: base64Image },
+        recentInsights,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw new Error(`friday vlm HTTP ${res.status}`);
+    const body = (await res.json()) as {
+      ok: boolean;
+      insight?: ScreenshotInsight;
+      error?: string;
+    };
+    if (!body.ok || !body.insight) throw new Error(`friday vlm failed: ${body.error ?? 'unknown'}`);
+    return { ...body.insight, timestamp: Date.now() };
   }
 
   private async analyzeWithVlm(apiKey: string, base64Image: string): Promise<ScreenshotInsight> {

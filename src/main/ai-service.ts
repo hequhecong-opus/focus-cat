@@ -463,6 +463,11 @@ function formatTime(timestamp: number): string {
  * 在心流进入/退出的关键节点调用，基于截屏分析 + 切换事件上下文判断心流状态
  */
 export async function evaluateFlowState(context: FlowEvalContext): Promise<FlowEvalResult> {
+  // 灰度开关（P1-T2）：FRIDAY_FLOW_MIGRATED=true 时心流评估走 friday C4 /api/inference/flow-evaluate。
+  if (process.env.FRIDAY_FLOW_MIGRATED === 'true') {
+    const fridayResult = await callFridayFlowEval(context);
+    return fridayResult ?? buildFallbackEvalResult(context); // friday 不可达/失败 → 规则降级
+  }
   const apiKey = await getApiKey();
   if (!apiKey) {
     return buildFallbackEvalResult(context);
@@ -488,6 +493,52 @@ export async function evaluateFlowState(context: FlowEvalContext): Promise<FlowE
   } catch (error) {
     console.error('[AIService] Flow evaluation failed:', error);
     return buildFallbackEvalResult(context);
+  }
+}
+
+// ── friday 迁移路径（P1-T1/T2，灰度默认关）──
+// FRIDAY_INFERENCE_URL 默认 http://localhost:8090；friday 不可达/失败 → 返回 null，调用方走规则降级。
+const FRIDAY_INFERENCE_URL = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
+
+/** 心流评估 → friday C4 /api/inference/flow-evaluate（migration-plan §3） */
+async function callFridayFlowEval(context: FlowEvalContext): Promise<FlowEvalResult | null> {
+  try {
+    const res = await fetch(`${FRIDAY_INFERENCE_URL}/api/inference/flow-evaluate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(context),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ok: boolean; result?: FlowEvalResult; error?: string };
+    if (!body.ok || !body.result) return null;
+    return body.result;
+  } catch (error) {
+    console.warn('[AIService] friday flow-eval unreachable:', error);
+    return null;
+  }
+}
+
+/** AgentTask 归类 → friday C6 /api/inference/classify-tasks（migration-plan §5） */
+async function callFridayClassifyTasks(taskSummaries: string[]): Promise<TaskClassification[] | null> {
+  try {
+    const res = await fetch(`${FRIDAY_INFERENCE_URL}/api/inference/classify-tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ taskSummaries }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ok: boolean; result?: TaskClassification[]; error?: string };
+    if (!body.ok || !body.result) return null;
+    // 保证输出长度 == 输入长度（对齐 parseClassificationResponse 兜底）
+    const map = new Map(body.result.map((c) => [c.taskSummary, c]));
+    return taskSummaries.map(
+      (s) => map.get(s) ?? { taskSummary: s, projectName: '未分类', projectEmoji: '📦' },
+    );
+  } catch (error) {
+    console.warn('[AIService] friday classify-tasks unreachable:', error);
+    return null;
   }
 }
 
@@ -619,6 +670,12 @@ export async function classifyAgentTasks(
   taskSummaries: string[]
 ): Promise<TaskClassification[]> {
   if (taskSummaries.length === 0) return [];
+
+  // 灰度开关（P1-T2）：FRIDAY_CLASSIFY_MIGRATED=true 时归类走 friday C6 /api/inference/classify-tasks。
+  if (process.env.FRIDAY_CLASSIFY_MIGRATED === 'true') {
+    const fridayResult = await callFridayClassifyTasks(taskSummaries);
+    return fridayResult ?? buildFallbackClassification(taskSummaries);
+  }
 
   const apiKey = await getApiKey();
   if (!apiKey) {

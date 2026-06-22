@@ -5,8 +5,20 @@ import { DailyReport, WorkModeStats, FlowEvalContext, FlowEvalResult } from '../
 const KEYCHAIN_SERVICE = 'focus-cat';
 const KEYCHAIN_ACCOUNT = 'qwen-api-key';
 
-/** 获取存储的 API Key */
+/**
+ * 获取 DashScope API Key（P1-T3 退役 keytar）。
+ *
+ * 优先读环境变量 DASHSCOPE_API_KEY（迁移后 friday 侧也用同一 env，单一可信源）；
+ * 未设则回退到 keytar（KEYCHAIN_SERVICE/ACCOUNT），保持向后兼容。
+ *
+ * 迁移完成后：在 friday 进程配 DASHSCOPE_API_KEY，focus-cat 侧可经同一 env 注入
+ * （或完全依赖 friday，本地 getApiKey 仅未迁移路径兜底用），keytar 不再是必需依赖。
+ */
 export async function getApiKey(): Promise<string | null> {
+  const envKey = process.env.DASHSCOPE_API_KEY;
+  if (envKey && envKey.trim().length > 0) {
+    return envKey.trim();
+  }
   return keytar.getPassword(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
 }
 
@@ -304,7 +316,7 @@ function parseAiReportResponse(content: string, input: DayAnalysisInput): DailyR
 }
 
 /** 当 AI 不可用时的降级日报 */
-function generateFallbackReport(input: DayAnalysisInput): DailyReport {
+export function generateFallbackReport(input: DayAnalysisInput): DailyReport {
   const topApps = getTopApps(input.windowEvents);
   const topAppsText = topApps.slice(0, 3).map(a => `${a.name}(${a.minutes}分钟)`).join('、');
 
@@ -574,7 +586,7 @@ function parseFlowEvalResponse(content: string, context: FlowEvalContext): FlowE
   }
 }
 
-function buildFallbackEvalResult(context: FlowEvalContext): FlowEvalResult {
+export function buildFallbackEvalResult(context: FlowEvalContext): FlowEvalResult {
   const isEntering = context.evaluationTrigger === 'entering_flow';
   return {
     isInFlow: isEntering,
@@ -675,7 +687,7 @@ function parseClassificationResponse(
   }
 }
 
-function buildFallbackClassification(taskSummaries: string[]): TaskClassification[] {
+export function buildFallbackClassification(taskSummaries: string[]): TaskClassification[] {
   return taskSummaries.map(summary => ({
     taskSummary: summary,
     projectName: '未分类',

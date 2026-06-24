@@ -6,6 +6,7 @@ import { SetupPage } from './pages/SetupPage';
 import './styles/global.css';
 
 type Page = 'setup' | 'focus' | 'review' | 'settings';
+type ReviewTabHint = 'overview' | 'timeline' | 'heatmap' | 'agent-tasks' | undefined;
 
 const MAIN_NAV: Array<{ id: Page; icon: string; label: string }> = [
   { id: 'focus', icon: '◉', label: '当下' },
@@ -18,20 +19,29 @@ const BOTTOM_NAV: Array<{ id: Page; icon: string; label: string }> = [
 
 export function App() {
   const [currentPage, setCurrentPage] = useState<Page>('focus');
+  // G-04 fix: 从 deep-link / tray menu 传入的 review 子 tab，由 App 状态保留并下传给 ReviewPage。
+  const [reviewTabHint, setReviewTabHint] = useState<ReviewTabHint>(undefined);
 
   useEffect(() => {
     window.focusCatApi.onNavigate((page) => {
       // Map legacy page names to new structure
+      // G-04 fix: agent-tasks deep-link 现在跳到 review 并提示其默认 tab。
       const pageMap: Record<string, Page> = {
         'dashboard': 'focus',
         'focus': 'focus',
         'day-planning': 'focus',
         'review': 'review',
-        'agent-tasks': 'focus',
+        'agent-tasks': 'review',
         'settings': 'settings',
         'setup': 'setup',
       };
-      setCurrentPage(pageMap[page] || 'focus');
+      const target = pageMap[page] || 'focus';
+      setCurrentPage(target);
+      if (page === 'agent-tasks') {
+        setReviewTabHint('agent-tasks');
+      } else if (page === 'review') {
+        setReviewTabHint('overview');
+      }
     });
   }, []);
 
@@ -79,7 +89,7 @@ export function App() {
       <main className="main-content">
         <div className="main-top-drag" />
         {currentPage === 'focus' && <FocusPanelPage />}
-        {currentPage === 'review' && <ReviewPage />}
+        {currentPage === 'review' && <ReviewPage initialTab={reviewTabHint} />}
         {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('focus')} />}
       </main>
     </div>

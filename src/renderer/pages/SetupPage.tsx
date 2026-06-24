@@ -37,6 +37,9 @@ export function SetupPage({ onComplete }: SetupPageProps) {
   };
 
   const handleSkipApiKey = () => {
+    // SETUP-01 fix: 明确告知跳过的代价（日报/AI 分析不可用），让用户做有意识的选择。
+    const ok = window.confirm('跳过后，AI 日报与心流分析将不可用。可以稍后在「设置 → API Key」补上。\n\n确认跳过？');
+    if (!ok) return;
     setStep('permissions');
   };
 

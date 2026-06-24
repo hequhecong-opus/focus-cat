@@ -274,7 +274,10 @@ function ProjectDistribution({
                 <span className="at-project-emoji">{group.projectEmoji}</span>
                 <span className="at-project-name">{group.projectName}</span>
               </div>
-              <div className="at-project-bar-container">
+              <div
+                className="at-project-bar-container"
+                title={`${group.taskCount} 个任务（占 ${maxCount} 中的 ${Math.round(barWidth)}%）`}
+              >
                 <div
                   className="at-project-bar"
                   style={{ width: `${barWidth}%` }}
@@ -629,8 +632,11 @@ function DailyDetail({ day }: { day: DailyTaskSummary }) {
       ))}
       <div className="at-daily-detail-footer">
         <span>当天合计 <strong>{formatDuration(day.totalMinutes)}</strong></span>
-        <span style={{ marginLeft: 16 }}>
-          完成 {day.completedCount} · 失败 {day.failedCount} · 进行中 {day.inProgressCount}
+        {/* REV-AT-05 fix: 完成/失败/进行中 用三色 chip，比纯文字+居左更好对比。 */}
+        <span style={{ marginLeft: 16, display: 'inline-flex', gap: 8 }}>
+          <span className="tag tag-success">完成 {day.completedCount}</span>
+          <span className="tag tag-danger">失败 {day.failedCount}</span>
+          <span className="tag tag-warning">进行中 {day.inProgressCount}</span>
         </span>
       </div>
     </div>

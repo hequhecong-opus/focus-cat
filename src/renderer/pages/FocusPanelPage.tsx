@@ -249,7 +249,8 @@ export function FocusPanelPage() {
 
           {/* Preset buttons + 设定目标（同一行 + flex-wrap 兜底窄屏；按钮单行横向）
               P1-FOCUS-02: 三个 preset 改为 row 单行（icon · label · minutes），
-              「+ 设定目标」并入同一容器作为 ghost 第 4 项，消除独占一行尴尬。 */}
+              「+ 设定目标」并入同一容器作为 ghost 第 4 项，消除独占一行尴尬。
+              P2-FOCUS-07: label 自带分钟数（短冲刺 25min），第三段独立 minutes 数字仅当 label 不含数字时展示。 */}
           <div
             style={{
               display: 'flex',
@@ -268,10 +269,7 @@ export function FocusPanelPage() {
                 style={{ flex: '0 1 auto', minWidth: 140 }}
               >
                 <span className="quick-action-icon">{preset.icon}</span>
-                <span>{preset.label}</span>
-                <span style={{ fontSize: 'var(--fc-text-xs)', color: 'var(--fc-text-tertiary)' }}>
-                  {preset.minutes}min
-                </span>
+                <span>{preset.label} · {preset.minutes}min</span>
               </button>
             ))}
             {!showGoalInput && (

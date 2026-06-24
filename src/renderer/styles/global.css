@@ -1052,6 +1052,13 @@ html, body {
 .period-quality-medium { color: var(--fc-warning); }
 .period-quality-low { color: var(--fc-danger); }
 
+/* REV-TODAY-06 fix: 专属 class，不再借用 .dimension-detail（避免语义债）。 */
+.period-interruption-detail {
+  font-size: var(--fc-text-xs);
+  color: var(--fc-warning);
+  line-height: var(--fc-leading-normal);
+}
+
 /* ─── 27. Heatmap (热力图) ─── */
 .heatmap-header {
   display: flex;
@@ -1143,15 +1150,15 @@ html, body {
 }
 
 .heatmap-time-axis {
+  /* REV-HEAT-03 fix: 改单层 grid（96px placeholder + 24 column）替代 ::before hack。
+     之前是 grid-template-columns: 96px 1fr，再用 ::before 撑出第一列；维护脆。
+     现在子元素直接对应每一格 24h 列，左侧用 padding-left 留 96px 对齐 heatmap-row。 */
   display: grid;
-  grid-template-columns: 96px 1fr;
-  gap: var(--fc-space-3);
+  grid-template-columns: repeat(24, minmax(18px, 1fr));
+  gap: 2px;
   margin-top: var(--fc-space-2);
+  padding-left: calc(96px + var(--fc-space-3));
 }
-
-.heatmap-time-axis::before { content: ''; }
-
-.heatmap-time-axis > .heatmap-time-label:first-child { margin-left: 96px; }
 
 .heatmap-time-axis {
   font-size: var(--fc-text-xs);
@@ -1715,7 +1722,9 @@ ul.about-privacy li {
   gap: var(--fc-space-2);
   padding: var(--fc-space-3) var(--fc-space-4);
   background: rgba(110, 231, 183, 0.06);
+  /* SETUP-03 fix: 加左 accent border，与上方 feature-item 形成层级差。 */
   border: 1px solid rgba(110, 231, 183, 0.15);
+  border-left: 3px solid var(--fc-brand-primary);
   border-radius: var(--fc-radius-md);
   font-size: var(--fc-text-xs);
   color: var(--fc-text-secondary);
@@ -2169,11 +2178,15 @@ ul.about-privacy li {
 }
 .at-bar-satline-label {
   position: absolute;
-  top: -14px;
-  left: 2px;
+  /* REV-AT-06 fix: 8h label 移到 satline 右侧、bar 上方 18px，避免被超长 overflow bar 遮挡或与 daily-meta 重叠。 */
+  top: -18px;
+  left: 4px;
   font-size: 10px;
   color: var(--fc-text-tertiary);
   white-space: nowrap;
+  background: var(--fc-bg-base);
+  padding: 0 3px;
+  border-radius: 2px;
 }
 
 .at-daily-meta {

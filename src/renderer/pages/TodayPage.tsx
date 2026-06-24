@@ -235,7 +235,8 @@ function PeriodAnalysesBlock({ periods }: { periods: PeriodPreAnalysis[] }) {
               {p.projectFocus && <span className="tag">{p.projectFocus}</span>}
             </div>
             {p.interruptionDetail.length > 0 && (
-              <div className="dimension-detail">打断 {p.interruptionDetail.length} 次</div>
+              /* REV-TODAY-06 fix: 之前复用 .dimension-detail（语义错配），改成专属 class。 */
+              <div className="period-interruption-detail">打断 {p.interruptionDetail.length} 次</div>
             )}
           </div>
         ))}

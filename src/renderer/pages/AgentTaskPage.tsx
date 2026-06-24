@@ -1,7 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   AgentTaskAnalysis, AgentTaskEntry, AgentTaskDetail, ProjectTaskGroup,
 } from '../../shared/types';
+import {
+  GroupKind, StatusClass, classifyStatus, classifyPriority,
+  bucketByGroupKind, sortedKeys, successRateOf,
+} from '../utils/clustering';
 
 const STATUS_CONFIG: Record<string, { emoji: string; label: string; className: string }> = {
   '运行成功': { emoji: '✅', label: '成功', className: 'at-status-success' },
@@ -13,11 +17,12 @@ const STATUS_CONFIG: Record<string, { emoji: string; label: string; className: s
   '用户中止': { emoji: '⏹️', label: '已中止', className: 'at-status-cancelled' },
 };
 
+type ViewMode = 'board' | 'list';
+
 export function AgentTaskPage() {
   const [analysis, setAnalysis] = useState<AgentTaskAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
-  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
-  const [filterProject, setFilterProject] = useState<string | null>(null);
+  const [view, setView] = useState<ViewMode>('board');
 
   const loadData = useCallback(async () => {
     try {
@@ -52,6 +57,326 @@ export function AgentTaskPage() {
     );
   }
 
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div>
+          <h1 className="page-title">Agent 任务</h1>
+          <p className="page-subtitle">智能监控你的 Agent 伙伴们</p>
+        </div>
+        <button className="btn-small" onClick={loadData} style={{ marginTop: 4 }}>刷新</button>
+      </div>
+
+      <div className="review-tabs at-view-tabs">
+        <button className={`review-tab ${view === 'board' ? 'review-tab-active' : ''}`} onClick={() => setView('board')}>
+          📊 看板
+        </button>
+        <button className={`review-tab ${view === 'list' ? 'review-tab-active' : ''}`} onClick={() => setView('list')}>
+          📋 列表
+        </button>
+      </div>
+
+      {view === 'board'
+        ? <AgentTaskBoard analysis={analysis} />
+        : <AgentTaskListView analysis={analysis} />}
+    </div>
+  );
+}
+
+// ===== 看板视图 =====
+
+const DIM_OPTIONS: Array<{ id: GroupKind; label: string }> = [
+  { id: 'day', label: '按天' },
+  { id: 'agent', label: '按类型' },
+  { id: 'week', label: '按周' },
+  { id: 'month', label: '按月' },
+];
+
+const STATUS_CLASSES: Array<{ id: StatusClass; label: string; color: string }> = [
+  { id: 'success', label: '成功', color: '#4caf50' },
+  { id: 'partial', label: '部分成功', color: '#ff9800' },
+  { id: 'running', label: '运行中', color: '#1565c0' },
+  { id: 'failed', label: '失败', color: '#f44336' },
+  { id: 'waiting', label: '待决策', color: '#e65100' },
+  { id: 'cancelled', label: '已中止', color: '#9e9e9e' },
+  { id: 'other', label: '其他', color: '#bdbdbd' },
+];
+
+const PRIO_OPTIONS = ['P0', 'P1', 'P2', 'P3', '其他'] as const;
+
+function AgentTaskBoard({ analysis }: { analysis: AgentTaskAnalysis }) {
+  const [dim, setDim] = useState<GroupKind>('day');
+  const [statusFilter, setStatusFilter] = useState<Set<StatusClass>>(new Set());
+  const [agentFilter, setAgentFilter] = useState<Set<string>>(new Set());
+  const [prioFilter, setPrioFilter] = useState<Set<string>>(new Set());
+
+  const tasks = analysis.summary.tasks;
+  const { taskDetails } = analysis;
+
+  const distinctAgents = useMemo(
+    () => Array.from(new Set(tasks.map(t => t.agent || '未知'))).sort(),
+    [tasks],
+  );
+
+  const filteredTasks = useMemo(() => {
+    return tasks.filter(t => {
+      if (statusFilter.size > 0 && !statusFilter.has(classifyStatus(t.status))) return false;
+      if (agentFilter.size > 0 && !agentFilter.has(t.agent || '未知')) return false;
+      if (prioFilter.size > 0 && !prioFilter.has(classifyPriority(t.priority))) return false;
+      return true;
+    });
+  }, [tasks, statusFilter, agentFilter, prioFilter]);
+
+  const filteredStats = useMemo(() => {
+    const completed = filteredTasks.filter(t => {
+      const c = classifyStatus(t.status);
+      return c === 'success' || c === 'partial';
+    });
+    const durations = filteredTasks
+      .map(t => taskDetails.find(d => d.taskId === t.taskId)?.durationMinutes || 0)
+      .filter(d => d > 0);
+    return {
+      totalTasks: filteredTasks.length,
+      successRate: filteredTasks.length > 0
+        ? Math.round((completed.length / filteredTasks.length) * 100)
+        : 0,
+      avgDurationMinutes: durations.length > 0
+        ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length)
+        : 0,
+      longestTaskMinutes: durations.length > 0 ? Math.max(...durations) : 0,
+      totalWorkMinutes: durations.reduce((a, b) => a + b, 0),
+    };
+  }, [filteredTasks, taskDetails]);
+
+  const statusBreakdown = useMemo(() => {
+    const counts = new Map<StatusClass, number>();
+    for (const t of filteredTasks) {
+      const c = classifyStatus(t.status);
+      counts.set(c, (counts.get(c) || 0) + 1);
+    }
+    return STATUS_CLASSES.map(s => ({ ...s, count: counts.get(s.id) || 0 })).filter(s => s.count > 0);
+  }, [filteredTasks]);
+
+  const groups = useMemo(
+    () => bucketByGroupKind(filteredTasks, dim),
+    [filteredTasks, dim],
+  );
+
+  const toggle = <T,>(set: Set<T>, value: T, setter: (s: Set<T>) => void) => {
+    const next = new Set(set);
+    if (next.has(value)) next.delete(value); else next.add(value);
+    setter(next);
+  };
+
+  const hasFilter = statusFilter.size > 0 || agentFilter.size > 0 || prioFilter.size > 0;
+  const clearFilters = () => {
+    setStatusFilter(new Set());
+    setAgentFilter(new Set());
+    setPrioFilter(new Set());
+  };
+
+  return (
+    <div>
+      {/* 维度切换 */}
+      <div className="at-dim-row">
+        {DIM_OPTIONS.map(o => (
+          <button
+            key={o.id}
+            className={`filter-btn ${dim === o.id ? 'filter-btn-active' : ''}`}
+            onClick={() => setDim(o.id)}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 筛选条 */}
+      <div className="at-filter-bar">
+        <FilterDropdown label="状态">
+          {STATUS_CLASSES.map(s => (
+            <FilterCheck key={s.id} checked={statusFilter.has(s.id)} onChange={() => toggle(statusFilter, s.id, setStatusFilter)}>
+              <span style={{ color: s.color }}>●</span> {s.label}
+            </FilterCheck>
+          ))}
+        </FilterDropdown>
+        <FilterDropdown label="Agent">
+          {distinctAgents.map(a => (
+            <FilterCheck key={a} checked={agentFilter.has(a)} onChange={() => toggle(agentFilter, a, setAgentFilter)}>
+              {a}
+            </FilterCheck>
+          ))}
+        </FilterDropdown>
+        <FilterDropdown label="优先级">
+          {PRIO_OPTIONS.map(p => (
+            <FilterCheck key={p} checked={prioFilter.has(p)} onChange={() => toggle(prioFilter, p, setPrioFilter)}>
+              {p}
+            </FilterCheck>
+          ))}
+        </FilterDropdown>
+        {hasFilter && <button className="btn-small" onClick={clearFilters}>清除筛选</button>}
+      </div>
+
+      <OverviewStats stats={filteredStats} />
+
+      {/* 状态分布 */}
+      {statusBreakdown.length > 0 && (
+        <div className="at-section">
+          <h3 className="section-title">状态分布</h3>
+          <StatusBar items={statusBreakdown} total={filteredTasks.length} />
+        </div>
+      )}
+
+      {/* 维度分组 */}
+      <DimensionGroups dim={dim} groups={groups} taskDetails={taskDetails} />
+    </div>
+  );
+}
+
+function FilterDropdown({ label, children }: { label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="at-filter-dropdown" tabIndex={0} onBlur={() => setOpen(false)}>
+      <button className="at-filter-trigger" onClick={() => setOpen(o => !o)}>
+        {label} <span className="at-filter-caret">▾</span>
+      </button>
+      {open && <div className="at-filter-menu" onClick={e => e.stopPropagation()}>{children}</div>}
+    </div>
+  );
+}
+
+function FilterCheck({ checked, onChange, children }: { checked: boolean; onChange: () => void; children: React.ReactNode }) {
+  return (
+    <label className="at-filter-item" onClick={e => { e.stopPropagation(); onChange(); }}>
+      <span className={`at-checkbox ${checked ? 'at-checkbox-checked' : ''}`}>{checked ? '✓' : ''}</span>
+      {children}
+    </label>
+  );
+}
+
+function StatusBar({ items, total }: { items: Array<{ label: string; count: number; color: string }>; total: number }) {
+  return (
+    <div>
+      <div className="at-statusbar">
+        {items.map(it => (
+          <div key={it.label} className="at-statusbar-seg" style={{ width: `${(it.count / total) * 100}%`, background: it.color }} />
+        ))}
+      </div>
+      <div className="at-statusbar-legend">
+        {items.map(it => (
+          <span key={it.label} className="at-statusbar-legend-item">
+            <span style={{ color: it.color }}>●</span> {it.label}
+            <span className="at-statusbar-count">{it.count} · {total > 0 ? Math.round((it.count / total) * 100) : 0}%</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function DimensionGroups({
+  dim, groups, taskDetails,
+}: {
+  dim: GroupKind;
+  groups: Map<string, AgentTaskEntry[]>;
+  taskDetails: AgentTaskDetail[];
+}) {
+  if (dim === 'agent') return <AgentDistribution groups={groups} taskDetails={taskDetails} />;
+  return <TrendBars groups={groups} dim={dim} taskDetails={taskDetails} />;
+}
+
+/** 时间维度（天/周/月）趋势条形图 */
+function TrendBars({
+  groups, dim, taskDetails,
+}: {
+  groups: Map<string, AgentTaskEntry[]>;
+  dim: GroupKind;
+  taskDetails: AgentTaskDetail[];
+}) {
+  const keys = sortedKeys(groups);
+  const maxCount = Math.max(1, ...Array.from(groups.values()).map(g => g.length));
+  const dimLabel = dim === 'day' ? '日' : dim === 'week' ? '周' : '月';
+
+  return (
+    <div className="at-section">
+      <h3 className="section-title">任务趋势（按{dimLabel}）</h3>
+      <div className="at-trend-chart">
+        {keys.map(k => {
+          const list = groups.get(k) || [];
+          const success = list.filter(t => {
+            const c = classifyStatus(t.status);
+            return c === 'success' || c === 'partial';
+          }).length;
+          const other = list.length - success;
+          const heightPct = (list.length / maxCount) * 100;
+          return (
+            <div key={k} className="at-trend-col" title={`${k} · 共${list.length} · 成功${success}`}>
+              <div className="at-trend-bar-wrap">
+                <div className="at-trend-bar" style={{ height: `${heightPct}%` }}>
+                  <div className="at-trend-bar-success" style={{ height: `${list.length > 0 ? (success / list.length) * 100 : 0}%` }} />
+                  <div className="at-trend-bar-other" style={{ height: `${list.length > 0 ? (other / list.length) * 100 : 0}%` }} />
+                </div>
+              </div>
+              <div className="at-trend-count">{list.length}</div>
+              <div className="at-trend-label">{formatBucketLabel(k, dim)}</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Agent 维度分布（水平条形） */
+function AgentDistribution({
+  groups, taskDetails,
+}: {
+  groups: Map<string, AgentTaskEntry[]>;
+  taskDetails: AgentTaskDetail[];
+}) {
+  const entries = Array.from(groups.entries())
+    .map(([key, list]) => ({ key, list, original: list[0]?.agent || key }))
+    .sort((a, b) => b.list.length - a.list.length);
+  const maxCount = Math.max(1, ...entries.map(e => e.list.length));
+
+  return (
+    <div className="at-section">
+      <h3 className="section-title">Agent 分布</h3>
+      <div className="at-project-list">
+        {entries.map(({ key, list, original }) => {
+          const barWidth = (list.length / maxCount) * 100;
+          const durations = list
+            .map(t => taskDetails.find(d => d.taskId === t.taskId)?.durationMinutes || 0)
+            .filter(d => d > 0);
+          const avg = durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : 0;
+          const rate = successRateOf(list);
+          return (
+            <div key={key} className="at-project-row">
+              <div className="at-project-label">
+                <span className="at-project-emoji">🤖</span>
+                <span className="at-project-name">{original}</span>
+              </div>
+              <div className="at-project-bar-container">
+                <div className="at-project-bar" style={{ width: `${barWidth}%` }} />
+              </div>
+              <div className="at-project-meta">
+                <span className="at-project-count">{list.length} 个</span>
+                <span className="at-project-avg" style={{ color: rate >= 80 ? '#4caf50' : rate >= 50 ? '#ff9800' : '#f44336' }}>{rate}%</span>
+                {avg > 0 && <span className="at-project-avg">~{formatDuration(avg)}</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ===== 列表视图（原页面逻辑，100% 保留） =====
+
+function AgentTaskListView({ analysis }: { analysis: AgentTaskAnalysis }) {
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [filterProject, setFilterProject] = useState<string | null>(null);
+
   const { overallStats, projectGroups, taskDetails } = analysis;
   const tasks = analysis.summary.tasks;
 
@@ -63,17 +388,7 @@ export function AgentTaskPage() {
     : tasks;
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div>
-          <h1 className="page-title">Agent 任务</h1>
-          <p className="page-subtitle">智能监控你的 Agent 伙伴们</p>
-        </div>
-        <button className="btn-small" onClick={loadData} style={{ marginTop: 4 }}>
-          刷新
-        </button>
-      </div>
-
+    <>
       <OverviewStats stats={overallStats} />
       <ProjectDistribution
         groups={projectGroups}
@@ -89,7 +404,7 @@ export function AgentTaskPage() {
           setExpandedTaskId(prev => (prev === taskId ? null : taskId))
         }
       />
-    </div>
+    </>
   );
 }
 
@@ -120,7 +435,7 @@ function OverviewStats({ stats }: { stats: AgentTaskAnalysis['overallStats'] }) 
   );
 }
 
-// ===== 项目分布 =====
+// ===== 项目分布（列表视图用） =====
 
 function ProjectDistribution({
   groups, totalTasks, activeFilter, onFilter,
@@ -278,4 +593,12 @@ function formatStartTime(timeStr: string): string {
   const match = timeStr.match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
   if (!match) return timeStr;
   return `${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
+}
+
+/** 维度桶键 → 展示标签 */
+function formatBucketLabel(key: string, dim: GroupKind): string {
+  if (dim === 'day') return key.slice(5);            // YYYY-MM-DD → MM-DD
+  if (dim === 'month') return key.slice(5);          // YYYY-MM → MM
+  if (dim === 'week') return key.slice(5);           // YYYY-Www → Wnn
+  return key;
 }

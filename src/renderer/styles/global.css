@@ -664,6 +664,27 @@ html, body {
   font-size: 24px;
 }
 
+/* P1-FOCUS-02: 单行横排 preset 按钮（icon · label · minutes），
+   降低高度、保留 hover 表现，与 column 版本通过 modifier 区分。 */
+.quick-action-btn-row {
+  flex-direction: row;
+  gap: var(--fc-space-2);
+  padding: var(--fc-space-3) var(--fc-space-4);
+}
+.quick-action-btn-row .quick-action-icon {
+  font-size: 18px;
+}
+.quick-action-btn-ghost {
+  background: transparent;
+  border-style: dashed;
+  color: var(--fc-text-tertiary);
+}
+.quick-action-btn-ghost:hover {
+  color: var(--fc-text-primary);
+  border-color: var(--fc-brand-primary);
+  background: rgba(110, 231, 183, 0.05);
+}
+
 /* ─── 24. Review Tabs (回顾页 tab 切换) ─── */
 .review-tabs {
   display: flex;

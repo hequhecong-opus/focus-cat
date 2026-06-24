@@ -158,7 +158,7 @@ export function FocusPanelPage() {
       </div>
 
       {/* Main Focus Ring */}
-      <div className={`focus-ring-container ${focusRingClass}`} style={{ display: 'flex', justifyContent: 'center', marginBottom: 'var(--fc-space-10)' }}>
+      <div className={`focus-ring-container ${focusRingClass}`} style={{ display: 'flex', justifyContent: 'center', marginBottom: 'var(--fc-space-6)' }}>
         <div className="focus-ring" style={{ width: 240, height: 240 }}>
           <svg width="240" height="240" viewBox="0 0 240 240">
             <circle className="focus-ring-track" cx="120" cy="120" r={ringRadius} />
@@ -224,27 +224,41 @@ export function FocusPanelPage() {
             </div>
           )}
 
-          {/* Preset buttons */}
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--fc-space-3)', marginBottom: 'var(--fc-space-4)' }}>
+          {/* Preset buttons + 设定目标（同一行 + flex-wrap 兜底窄屏；按钮单行横向）
+              P1-FOCUS-02: 三个 preset 改为 row 单行（icon · label · minutes），
+              「+ 设定目标」并入同一容器作为 ghost 第 4 项，消除独占一行尴尬。 */}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              gap: 'var(--fc-space-3)',
+              flexWrap: 'wrap',
+              marginBottom: 'var(--fc-space-4)',
+            }}
+          >
             {PRESETS.map(preset => (
               <button
                 key={preset.minutes}
-                className="quick-action-btn"
+                className="quick-action-btn quick-action-btn-row"
                 onClick={() => startSession(preset.minutes)}
-                style={{ minWidth: 100 }}
+                style={{ flex: '0 1 auto', minWidth: 140 }}
               >
                 <span className="quick-action-icon">{preset.icon}</span>
                 <span>{preset.label}</span>
-                <span style={{ fontSize: 'var(--fc-text-xs)', color: 'var(--fc-text-tertiary)' }}>{preset.minutes}min</span>
+                <span style={{ fontSize: 'var(--fc-text-xs)', color: 'var(--fc-text-tertiary)' }}>
+                  {preset.minutes}min
+                </span>
               </button>
             ))}
-          </div>
-
-          {/* Goal toggle */}
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--fc-space-3)', alignItems: 'center' }}>
             {!showGoalInput && (
-              <button className="btn btn-ghost" onClick={() => setShowGoalInput(true)}>
-                + 设定目标
+              <button
+                className="quick-action-btn quick-action-btn-row quick-action-btn-ghost"
+                onClick={() => setShowGoalInput(true)}
+                style={{ flex: '0 1 auto', minWidth: 120 }}
+              >
+                <span className="quick-action-icon">＋</span>
+                <span>设定目标</span>
               </button>
             )}
           </div>

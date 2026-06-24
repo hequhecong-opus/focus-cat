@@ -1820,6 +1820,44 @@ html, body {
   gap: var(--fc-space-2);
   margin-top: var(--fc-space-3);
 }
+
+/* P1-AGENT-01: 任务列表按天分组 + 折叠 header（今天/昨天/前天/MM-DD） */
+.at-task-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fc-space-2);
+}
+.at-task-day-header {
+  display: flex;
+  align-items: center;
+  gap: var(--fc-space-2);
+  padding: var(--fc-space-2) var(--fc-space-3);
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed var(--fc-border-subtle);
+  color: var(--fc-text-secondary);
+  font-size: var(--fc-text-xs);
+  font-weight: var(--fc-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.at-task-day-header:hover { color: var(--fc-text-primary); }
+.at-task-day-toggle {
+  width: 14px;
+  color: var(--fc-text-tertiary);
+  font-size: 12px;
+}
+.at-task-day-label { color: var(--fc-text-primary); font-size: var(--fc-text-sm); letter-spacing: 0; text-transform: none; }
+.at-task-day-count { margin-left: auto; color: var(--fc-text-tertiary); font-weight: var(--fc-weight-normal); }
+.at-task-day-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fc-space-2);
+  padding-top: var(--fc-space-2);
+}
 .at-task-card {
   background: var(--fc-bg-surface);
   border: 1px solid var(--fc-border-subtle);

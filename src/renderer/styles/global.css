@@ -544,10 +544,37 @@ html, body {
 }
 
 /* ─── 18. Focus Session States ─── */
-.session-idle .focus-ring-progress { stroke: var(--fc-text-tertiary); opacity: 0.3; }
+/* P1-FOCUS-03 fix: idle 态 ring 整体弱化（track + content emoji 不再显得正在循环）。 */
+.session-idle .focus-ring-progress { stroke: var(--fc-text-tertiary); opacity: 0; }
+.session-idle .focus-ring-track { opacity: 0.4; }
 .session-active .focus-ring-progress { stroke: var(--fc-brand-primary); filter: drop-shadow(0 0 8px var(--fc-brand-primary-glow)); }
+/* P1-FOCUS-04 fix: paused 显式 dashed + 弱化色，与 active 区分。 */
+.session-paused .focus-ring-progress {
+  stroke: var(--fc-text-tertiary);
+  stroke-dasharray: 6 4;
+  filter: none;
+  opacity: 0.7;
+}
 .session-break .focus-ring-progress { stroke: var(--fc-brand-secondary); filter: drop-shadow(0 0 8px var(--fc-brand-secondary-glow)); }
 .session-distracted .focus-ring-progress { stroke: var(--fc-warning); filter: drop-shadow(0 0 8px var(--fc-brand-accent-glow)); }
+
+/* P1-FOCUS-06 fix: 心流 alert 卡片 — 给 description 一个明确的归属和 affordance。 */
+.flow-alert-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fc-space-2);
+  margin: var(--fc-space-4) auto var(--fc-space-2);
+  padding: var(--fc-space-3) var(--fc-space-4);
+  max-width: 460px;
+  background: rgba(110, 231, 183, 0.08);
+  border: 1px solid rgba(110, 231, 183, 0.25);
+  border-radius: var(--fc-radius-md);
+  font-size: var(--fc-text-sm);
+  color: var(--fc-text-secondary);
+}
+.flow-alert-icon { font-size: 16px; }
+.flow-alert-text { line-height: var(--fc-leading-normal); }
 
 /* ─── 19. Timeline Items ─── */
 .timeline-item {

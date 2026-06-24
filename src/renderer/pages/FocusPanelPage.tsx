@@ -124,8 +124,9 @@ export function FocusPanelPage() {
   const ringOffset = ringCircumference * (1 - progress);
 
   // Determine visual state class
+  // P1-FOCUS-04 fix: paused 用独立类，与 active 视觉区分（虚线 + 弱化 stroke）。
   const sessionClass = session.status === 'active' ? 'session-active'
-    : session.status === 'paused' ? 'session-active'
+    : session.status === 'paused' ? 'session-paused'
     : session.status === 'break' ? 'session-break'
     : 'session-idle';
 
@@ -151,9 +152,17 @@ export function FocusPanelPage() {
       <div className="page-header">
         <h1 className="page-title">当下</h1>
         <p className="page-subtitle">
-          {session.status === 'active' ? '专注守护中' :
-           session.status === 'paused' ? '已暂停' :
-           '准备好开始下一段专注了吗？'}
+          {/* P2-FOCUS-08 fix: 显式补 break case 文案；
+              P2-FOCUS-09 fix: 当 distractionCount > 0 时附带提醒。 */}
+          {(session.status === 'active' ? '专注守护中' :
+            session.status === 'paused' ? '已暂停' :
+            session.status === 'break' ? '休息中，喘口气' :
+            '准备好开始下一段专注了吗？')}
+          {session.distractionCount > 0 && (
+            <span style={{ marginLeft: 8, color: 'var(--fc-warning)' }}>
+              · 今天被打断 {session.distractionCount} 次
+            </span>
+          )}
         </p>
       </div>
 
@@ -178,7 +187,21 @@ export function FocusPanelPage() {
                   {session.status === 'paused' ? '已暂停' : '剩余时间'}
                 </span>
                 {session.goal && (
-                  <span style={{ fontSize: 'var(--fc-text-xs)', color: 'var(--fc-text-tertiary)', marginTop: 4, maxWidth: 140, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span
+                    style={{
+                      fontSize: 'var(--fc-text-xs)',
+                      color: 'var(--fc-text-tertiary)',
+                      marginTop: 4,
+                      maxWidth: 200,
+                      textAlign: 'center',
+                      // P1-FOCUS-05 fix: 允许 2 行展示，避免 14 字以上即省略号丢信息。
+                      display: '-webkit-box',
+                      WebkitBoxOrient: 'vertical' as const,
+                      WebkitLineClamp: 2,
+                      overflow: 'hidden',
+                      lineHeight: 1.3,
+                    }}
+                  >
                     {session.goal}
                   </span>
                 )}
@@ -265,6 +288,16 @@ export function FocusPanelPage() {
         </div>
       )}
 
+      {/* Flow Description
+          P1-FOCUS-06 fix: 把心流描述放到 stats-row 之前作为 alert 卡片，
+          提供明确的归属感而不是漂浮在最底部。 */}
+      {flowInfo.state === 'in_flow' && flowInfo.description && (
+        <div className="flow-alert-card" role="status">
+          <span className="flow-alert-icon" aria-hidden>🎯</span>
+          <span className="flow-alert-text">{flowInfo.description}</span>
+        </div>
+      )}
+
       {/* Today's Stats */}
       <div className="divider" />
       <div className="stats-row stagger" style={{ justifyContent: 'center' }}>
@@ -285,15 +318,6 @@ export function FocusPanelPage() {
           <span className="stat-label">被打断</span>
         </div>
       </div>
-
-      {/* Flow Description */}
-      {flowInfo.state === 'in_flow' && flowInfo.description && (
-        <div style={{ textAlign: 'center', marginTop: 'var(--fc-space-4)' }}>
-          <span className="tag tag-success">
-            🎯 {flowInfo.description}
-          </span>
-        </div>
-      )}
     </div>
   );
 }

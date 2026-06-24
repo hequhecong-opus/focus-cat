@@ -31,13 +31,44 @@ interface NotifyRequestBody {
    * 第1步验证灵动岛，默认 notch。
    */
   channel?: 'notch' | 'spirit' | 'auto';
+  /**
+   * 客户端幂等 id（可选，向后兼容）。friday 侧生成的唯一 id，
+   * 用于去重（重试/网络抖动时避免重复入库）。
+   */
+  id?: string;
+  /**
+   * 过期时间（可选，单位：分钟）。相对 received_at 的存活期，
+   * 超过未读视为失效（初版仅落库，不主动删除；NULL=永不过期）。
+   */
+  ttl?: number;
+}
+
+/** 透传给 onNotify 的请求级上下文（持久化用） */
+export interface NotifyRequestContext {
+  /** friday 侧客户端幂等 id（may be null） */
+  ext_id?: string | null;
+  /** 标题（独立于 body，落库时拆开存） */
+  title?: string | null;
+  /** 过期毫秒（已由 ttl 分钟换算） */
+  ttl_ms?: number | null;
+}
+
+/** onNotify 返回值：用于响应体回写 id / stored */
+export interface NotifyHandleResult {
+  /** 新插入记录的 DB id（去重命中时为既有记录 id） */
+  id?: number;
+  /** true=新增入库；false=去重命中 */
+  stored?: boolean;
 }
 
 export interface FridayNotifyServerOptions {
   /** 监听端口，默认 8091 */
   port?: number;
-  /** 收到合法请求后注入的回调（通常是 showCatNotification） */
-  onNotify: (alert: CatAlert) => void;
+  /**
+   * 收到合法请求后注入的回调（通常是 持久化 + showCatNotification）。
+   * 返回 { id, stored } 会写入响应体，供 friday 判重；返回 void 则不回写。
+   */
+  onNotify: (alert: CatAlert, ctx: NotifyRequestContext) => NotifyHandleResult | void;
 }
 
 function clampLevel(level: unknown): 1 | 2 | 3 | 4 {
@@ -112,8 +143,16 @@ export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.
         category: resolveCategory(parsed.channel, level),
       };
 
+      // 持久化上下文：ext_id / title / ttl（分钟→毫秒）
+      const ctx: NotifyRequestContext = {
+        ext_id: typeof parsed.id === 'string' && parsed.id ? parsed.id : null,
+        title: typeof parsed.title === 'string' && parsed.title ? parsed.title : null,
+        ttl_ms: typeof parsed.ttl === 'number' && parsed.ttl > 0 ? Math.round(parsed.ttl * 60_000) : null,
+      };
+
+      let result: NotifyHandleResult = {};
       try {
-        onNotify(alert);
+        result = onNotify(alert, ctx) ?? {};
       } catch (e) {
         console.warn('[FridayNotifyServer] onNotify threw:', e instanceof Error ? e.message : String(e));
       }
@@ -121,6 +160,9 @@ export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         ok: true,
+        // 持久化结果（向后兼容：旧 friday 不读也兼容）
+        id: result.id,
+        stored: result.stored,
         level: alert.level,
         channel: alert.category ?? 'auto',
         emoji: alert.emoji,

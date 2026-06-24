@@ -3,12 +3,14 @@ import { FocusPanelPage } from './pages/FocusPanelPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import './styles/global.css';
 
-type Page = 'setup' | 'focus' | 'review' | 'settings';
+type Page = 'setup' | 'focus' | 'notifications' | 'review' | 'settings';
 
 const MAIN_NAV: Array<{ id: Page; icon: string; label: string }> = [
   { id: 'focus', icon: '◉', label: '当下' },
+  { id: 'notifications', icon: '✉', label: '消息' },
   { id: 'review', icon: '◫', label: '回顾' },
 ];
 
@@ -18,6 +20,14 @@ const BOTTOM_NAV: Array<{ id: Page; icon: string; label: string }> = [
 
 export function App() {
   const [currentPage, setCurrentPage] = useState<Page>('focus');
+  const [unread, setUnread] = useState(0);
+
+  // 未读角标：初始拉取 + 监听主进程推送刷新
+  useEffect(() => {
+    window.focusCatApi?.getUnreadNotificationCount?.().then(setUnread).catch(() => {});
+    const off = window.focusCatApi?.onUnreadUpdated?.((count: number) => setUnread(count));
+    return () => { off?.(); };
+  }, []);
 
   useEffect(() => {
     window.focusCatApi.onNavigate((page) => {
@@ -30,6 +40,7 @@ export function App() {
         'agent-tasks': 'focus',
         'settings': 'settings',
         'setup': 'setup',
+        'notifications': 'notifications',
       };
       setCurrentPage(pageMap[page] || 'focus');
     });
@@ -60,6 +71,9 @@ export function App() {
             >
               <span className="nav-icon">{item.icon}</span>
               <span className="nav-label">{item.label}</span>
+              {item.id === 'notifications' && unread > 0 && (
+                <span className="nav-badge">{unread > 99 ? '99+' : unread}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -79,6 +93,7 @@ export function App() {
       <main className="main-content">
         <div className="main-top-drag" />
         {currentPage === 'focus' && <FocusPanelPage />}
+        {currentPage === 'notifications' && <NotificationsPage />}
         {currentPage === 'review' && <ReviewPage />}
         {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('focus')} />}
       </main>

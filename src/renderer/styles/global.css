@@ -215,6 +215,15 @@ html, body {
   margin-bottom: var(--fc-space-8);
 }
 
+/* P0-FOCUS-01 fix: 在「当下」首屏 focus-ring 之下 stats-row 显式建立隔离层叠 +
+   明确 margin-top，避免上方 ring 的 breathing emoji 视觉错位到统计行里。 */
+.focus-ring-container + .divider + .stats-row,
+.focus-ring-container + .stats-row {
+  margin-top: var(--fc-space-6);
+  isolation: isolate;
+  position: relative;
+}
+
 .stat-item {
   display: flex;
   flex-direction: column;
@@ -306,6 +315,16 @@ html, body {
 }
 
 /* ─── 10. Focus Session Ring (circular progress) ─── */
+/* P0-FOCUS-01 fix: container 必须建立独立 stacking context + 固定最小高度，
+   防止内部 absolute 定位的 cat-character / breathing 动画在某些缩放比下越过
+   容器底部、视觉上"漂"到下方 stats-row 行高里造成 emoji 错位。 */
+.focus-ring-container {
+  min-height: 280px;
+  isolation: isolate;
+  overflow: hidden;
+  position: relative;
+}
+
 .focus-ring {
   position: relative;
   display: flex;

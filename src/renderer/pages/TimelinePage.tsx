@@ -39,10 +39,25 @@ export function TimelinePage() {
       <h1 className="page-title">工作时间线</h1>
       <p className="page-subtitle">回顾每一段工作，看看时间花在了哪里</p>
 
-      <div className="date-range-row">
-        <input type="date" className="date-input" value={startDate} onChange={e => setStartDate(e.target.value)} />
+      {/* REV-TL-01 fix: filter 切到非 today 时禁用 date-range，反之亦然，避免"改了没反应"。 */}
+      <div className={`date-range-row ${filter !== 'today' ? 'date-range-row-disabled' : ''}`} aria-disabled={filter !== 'today'}>
+        <input
+          type="date"
+          className="date-input"
+          value={startDate}
+          onChange={e => setStartDate(e.target.value)}
+          disabled={filter !== 'today'}
+          title={filter !== 'today' ? '切到「今天」 filter 才可改日期' : undefined}
+        />
         <span className="date-separator">至</span>
-        <input type="date" className="date-input" value={endDate} onChange={e => setEndDate(e.target.value)} />
+        <input
+          type="date"
+          className="date-input"
+          value={endDate}
+          onChange={e => setEndDate(e.target.value)}
+          disabled={filter !== 'today'}
+          title={filter !== 'today' ? '切到「今天」 filter 才可改日期' : undefined}
+        />
       </div>
 
       {stats && (
@@ -62,7 +77,21 @@ export function TimelinePage() {
       </div>
 
       {loading ? <div className="loading-state">加载中...</div> : entries.length === 0 ? (
-        <div className="empty-state"><div className="empty-emoji">📭</div><p>这段时间还没有记录</p><p className="empty-hint">开始工作后会自动记录</p></div>
+        <div className="empty-state">
+          <div className="empty-emoji">📭</div>
+          {/* REV-TL-03 fix: 把当前 filter 范围带入空态文案，给用户具体的下一步建议。 */}
+          <p>
+            {filter === '30min' ? '最近 30 分钟没有记录'
+              : filter === '1hour' ? '最近 1 小时没有记录'
+              : filter === '2hour' ? '最近 2 小时没有记录'
+              : '所选日期范围内没有记录'}
+          </p>
+          <p className="empty-hint">
+            {filter !== 'today'
+              ? '可以切换到「今天」查看更长范围'
+              : '开始工作后会自动记录'}
+          </p>
+        </div>
       ) : (
         <div className="timeline-list">
           {entries.map((entry, i) => (

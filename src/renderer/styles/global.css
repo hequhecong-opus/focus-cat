@@ -59,17 +59,22 @@ html, body {
 }
 
 .sidebar-top-drag {
-  height: 52px;
+  /* G-01 fix: 从 52px 调到 32px，让品牌区与「当下」首项不再被推太低。 */
+  height: 32px;
   -webkit-app-region: drag;
   flex-shrink: 0;
 }
 
 .main-top-drag {
-  height: 52px;
+  /* G-03 fix: 与 sidebar-top-drag 同步降低，且去掉危险负边距 hack — 改 sticky。 */
+  height: 32px;
   -webkit-app-region: drag;
   flex-shrink: 0;
-  margin: -32px -48px 0;
-  padding: 0 48px;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  margin: calc(var(--fc-space-8) * -1) calc(var(--fc-space-12) * -1) 0;
+  padding: 0 var(--fc-space-12);
 }
 
 .sidebar-brand {
@@ -77,7 +82,8 @@ html, body {
   align-items: center;
   gap: var(--fc-space-3);
   padding: var(--fc-space-2) var(--fc-space-5);
-  margin-bottom: var(--fc-space-4);
+  /* G-01 fix: 缩短 brand→nav 间距，整体视觉重心上移。 */
+  margin-bottom: var(--fc-space-2);
 }
 
 .brand-emoji {
@@ -757,15 +763,19 @@ html, body {
 }
 
 /* ─── 25. Today Hero / Overview (今日概览) ─── */
+/* REV-TODAY-03 fix: hero 用玻璃质感、overview 用 surface、report 在下方各自 surface，
+   通过透明度与边框透出层级差异（避免三块同色叠成"砖块墙"）。 */
 .today-hero {
   display: flex;
   align-items: center;
   gap: var(--fc-space-5);
   padding: var(--fc-space-6);
-  background: var(--fc-bg-surface);
-  border: 1px solid var(--fc-border-subtle);
+  background: var(--fc-glass-bg, var(--fc-bg-surface));
+  backdrop-filter: blur(var(--fc-glass-blur));
+  border: 1px solid var(--fc-glass-border, var(--fc-border-subtle));
   border-radius: var(--fc-radius-lg);
   margin-bottom: var(--fc-space-6);
+  box-shadow: var(--fc-shadow-sm, none);
 }
 
 .today-hero-emoji {
@@ -939,10 +949,12 @@ html, body {
 }
 
 /* 5 维度评分卡片 */
+/* REV-TODAY-05 fix: minmax 提到 180px + align-items stretch，避免窗 <1100px 出现 3+2 错位。 */
 .dimension-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--fc-space-3);
+  align-items: stretch;
 }
 
 .dimension-card {
@@ -1092,13 +1104,16 @@ html, body {
 
 .heatmap-cells {
   display: grid;
-  grid-template-columns: repeat(24, 1fr);
+  grid-template-columns: repeat(24, minmax(18px, 1fr));
   gap: 2px;
+  /* REV-HEAT-01 fix: 窄窗 / 高 DPI 下保留单元格最小可读宽度，溢出可横向滚动。 */
+  overflow-x: auto;
 }
 
 .heatmap-cell {
   aspect-ratio: 1 / 1;
   min-height: 16px;
+  min-width: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1106,6 +1121,25 @@ html, body {
   color: rgba(13, 13, 15, 0.7);
   font-family: var(--fc-font-mono);
   font-weight: var(--fc-weight-medium);
+}
+
+/* REV-TODAY-07 fix: TodayPage 内嵌 mini 变体，单元格更小 + 字号缩小，
+   降低与下方 HeatmapPage 的内容重复感。 */
+.heatmap-row-mini .heatmap-cell {
+  min-height: 10px;
+  min-width: 12px;
+  font-size: 8px;
+}
+.heatmap-row-mini .heatmap-cells {
+  grid-template-columns: repeat(24, minmax(12px, 1fr));
+}
+
+/* REV-HEAT-02 fix: legend 加刻度文字。 */
+.heatmap-legend-ticks {
+  margin-left: var(--fc-space-2);
+  font-family: var(--fc-font-mono);
+  font-size: 9px;
+  color: var(--fc-text-tertiary);
 }
 
 .heatmap-time-axis {
@@ -1188,7 +1222,15 @@ html, body {
   font-size: var(--fc-text-xs);
   font-family: var(--fc-font-mono);
   color: var(--fc-text-tertiary);
-  padding-top: var(--fc-space-3);
+  /* REV-TL-02 fix: time 与 dot 在长卡片中保持对齐 — center 而不是顶贴。 */
+  align-self: center;
+  padding-top: 0;
+}
+
+/* REV-TL-01 fix: filter 非 today 时灰化 date-range 暗示不可用。 */
+.date-range-row-disabled .date-input {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .timeline-dot-line {
@@ -1565,6 +1607,46 @@ html, body {
 
 .about-privacy p { margin: 2px 0; }
 
+/* SET-06 fix: <ul> 语义化 — 与裸 p 视觉等价但有列表语义，无 marker、间距统一 8px。 */
+ul.about-privacy {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fc-space-2);
+}
+ul.about-privacy li {
+  margin: 0;
+  padding: 0;
+}
+
+/* SET-05 fix: section h3 内 emoji 控制字号 + 对齐基线，避免与中文字漂移。 */
+.settings-section h3 .section-emoji,
+.section-emoji {
+  display: inline-block;
+  font-size: 16px;
+  line-height: 1;
+  margin-right: var(--fc-space-2);
+  vertical-align: -1px;
+}
+
+/* SET-01 fix: 灵宠按钮统一样式 — 使用 --pet-accent CSS 变量复用 .btn-toggle 模式。 */
+.btn-pet {
+  --pet-accent: rgba(255, 255, 255, 0.4);
+  min-width: 130px;
+  text-align: left;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border-color: rgba(255, 255, 255, 0.15);
+}
+.btn-pet-active {
+  border-color: var(--pet-accent);
+  color: var(--pet-accent);
+  background: color-mix(in srgb, var(--pet-accent) 10%, transparent);
+}
+
 /* ─── 32. Setup Onboarding ─── */
 .setup-page {
   max-width: 480px;
@@ -1903,7 +1985,32 @@ html, body {
 }
 .at-task-stuck {
   border-color: var(--fc-danger);
-  animation: at-pulse 2s ease-in-out infinite;
+  box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.25);
+  /* REV-AT-02 fix: 去掉 2s 红色脉动动画（多个 stuck 任务会让整列抖），
+     改静态红边 + 一次性 fade-in 提示 icon。 */
+}
+.at-task-stuck::before {
+  content: '⚠';
+  position: absolute;
+  top: 6px; right: 8px;
+  font-size: 12px;
+  color: var(--fc-danger);
+  animation: fadeIn 240ms ease-out both;
+}
+.at-task-card { position: relative; }
+
+/* REV-AT-04 fix: expanded 时 summary 改为 wrap，展示完整标题。 */
+.at-task-summary-expanded {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: var(--fc-leading-normal);
+}
+
+/* REV-AT-07 fix: 缓存提示 / 刷新中 toggle 加 opacity transition，避免闪烁。 */
+.at-cache-age,
+.at-refresh-area .btn-small {
+  transition: opacity 200ms var(--fc-ease-in-out);
 }
 @keyframes at-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.35); }

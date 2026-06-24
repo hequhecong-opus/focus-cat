@@ -8,13 +8,15 @@ import './styles/global.css';
 type Page = 'setup' | 'focus' | 'review' | 'settings';
 type ReviewTabHint = 'overview' | 'timeline' | 'heatmap' | 'agent-tasks' | undefined;
 
+// G-02 fix: 侧边栏图标统一为 emoji 系（之前 ◉ ◫ ⚙ 字符 + 🐱 emoji 三种系统并存），
+// 选 emoji 是因为 brand 已经是 🐱，主区跟随保持视觉风格一致。
 const MAIN_NAV: Array<{ id: Page; icon: string; label: string }> = [
-  { id: 'focus', icon: '◉', label: '当下' },
-  { id: 'review', icon: '◫', label: '回顾' },
+  { id: 'focus', icon: '🎯', label: '当下' },
+  { id: 'review', icon: '📊', label: '回顾' },
 ];
 
 const BOTTOM_NAV: Array<{ id: Page; icon: string; label: string }> = [
-  { id: 'settings', icon: '⚙', label: '设置' },
+  { id: 'settings', icon: '⚙️', label: '设置' },
 ];
 
 export function App() {

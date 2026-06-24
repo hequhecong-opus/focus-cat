@@ -62,20 +62,28 @@ export function TodayPage() {
       <div className="today-overview">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3>工作概览</h3>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {/* REV-TODAY-01 fix: date input 与 btn-small 风格统一（用 .date-input class，padding/边框一致）。 */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--fc-space-2)' }}>
             <input
               type="date"
+              className="date-input"
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
-              style={{ fontSize: 13, padding: '2px 6px', borderRadius: 4, border: '1px solid #ddd' }}
             />
             <button className="btn-small" onClick={handleGenerate} disabled={generating}>
-              {generating ? '生成中...' : '生成日报'}
+              {/* REV-TODAY-02 fix: 加 spinner，让长耗时（5-30s）的生成有清晰进度反馈。 */}
+              {generating ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className="spinner" style={{ width: 12, height: 12, borderWidth: 2 }} />
+                  生成中...
+                </span>
+              ) : '生成日报'}
             </button>
           </div>
         </div>
         <p className="today-overview-text">{report ? report.narrative : '数据收集中，稍后自动生成工作概览'}</p>
-        <div className="stats-row" style={{ marginTop: 16 }}>
+        {/* REV-TODAY-04 fix: stats-row marginTop 从 16 → 24，与上方 narrative 留呼吸感。 */}
+        <div className="stats-row" style={{ marginTop: 24 }}>
           <div className="stat-item"><div className="stat-value">{stats.insightCount}</div><div className="stat-label">记录条数</div></div>
           <div className="stat-item"><div className="stat-value">{formatHours(stats.focusMinutes)}</div><div className="stat-label">专注时长</div></div>
           <div className="stat-item"><div className="stat-value">{activityLabel(stats.topActivity)}</div><div className="stat-label">主要工作</div></div>
@@ -252,18 +260,21 @@ function MiniHeatmap({ data }: { data: Array<{ date: string; hour: number; count
   return (
     <div className="heatmap-container">
       <div className="heatmap-header">
+        {/* REV-TODAY-07 fix: 与 HeatmapPage 完全重复 → 这里降级为单行迷你版 sparkline 风格（保留分级色块，只展示昨日/今日/前日 3 天）。
+            实现上仍复用 .heatmap-row 但加 .heatmap-row-mini 让单元格更小、字体更轻。 */}
         <h3>时段记录</h3>
         <div className="heatmap-legend">
           <span>少</span>
           {[0,1,2,3,4,5,6,7].map(l => <span key={l} className={`heatmap-legend-block heat-${l}`} />)}
           <span>多</span>
+          <span className="heatmap-legend-ticks" aria-hidden="true">0 · 5 · 12 · 25+</span>
         </div>
       </div>
       {dates.map(date => {
         const hours = dateMap.get(date)!;
         const totalCount = Object.values(hours).reduce((s, c) => s + c, 0);
         return (
-          <div className="heatmap-row" key={date}>
+          <div className="heatmap-row heatmap-row-mini" key={date}>
             <div className="heatmap-label">
               <strong>{humanDate(date)}</strong>
               <span className="heatmap-label-sub">{totalCount}条记录</span>

@@ -1,4 +1,4 @@
-import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, DailyTaskAnalysis } from '../shared/types';
+import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, DailyTaskAnalysis, NotificationRecord } from '../shared/types';
 
 interface FocusSessionState {
   status: 'idle' | 'active' | 'paused' | 'break' | 'completed';
@@ -40,6 +40,13 @@ interface FocusCatApi {
   listPetLevels?: () => Promise<Array<{ level: number; name: string; displayName: string; emoji: string }>>;
   // 灵宠变身
   triggerSpiritPet?: () => Promise<{ ok: boolean; level: number; spiritName: string }>;
+  // Friday 通知历史 / 未读
+  listNotifications?: (opts?: { limit?: number; offset?: number; onlyUnread?: boolean }) => Promise<NotificationRecord[]>;
+  getUnreadNotificationCount?: () => Promise<number>;
+  markNotificationRead?: (id: number) => Promise<{ updated: number }>;
+  markAllNotificationsRead?: () => Promise<{ updated: number }>;
+  clearNotifications?: (onlyRead?: boolean) => Promise<{ deleted: number }>;
+  onUnreadUpdated?: (callback: (count: number) => void) => (() => void) | undefined;
 }
 
 declare global {

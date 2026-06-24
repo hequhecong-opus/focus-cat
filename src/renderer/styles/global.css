@@ -2035,3 +2035,149 @@ html, body {
   color: var(--fc-text-tertiary);
   margin-top: var(--fc-space-1);
 }
+
+/* ============================================
+   通知中心（Friday 通知历史）— NotificationsPage
+   ============================================ */
+
+/* 侧栏未读角标 */
+.nav-item {
+  position: relative;
+}
+.nav-badge {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #ff4d4f;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--fc-bg-elevated, #fff);
+  z-index: 2;
+  animation: nav-badge-pop 0.3s ease;
+}
+@keyframes nav-badge-pop {
+  0% { transform: scale(0.6); }
+  60% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+/* 通知工具栏 */
+.notif-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fc-space-2);
+  margin: var(--fc-space-3) 0 var(--fc-space-2);
+  flex-wrap: wrap;
+}
+.notif-tabs {
+  display: flex;
+  gap: var(--fc-space-1);
+}
+.notif-actions {
+  display: flex;
+  gap: var(--fc-space-1);
+}
+.notif-actions .btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 通知列表 */
+.notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fc-space-2);
+}
+.notif-empty {
+  text-align: center;
+  color: var(--fc-text-tertiary);
+  padding: var(--fc-space-4) 0;
+  font-size: var(--fc-text-sm);
+}
+
+/* 通知卡片 */
+.notif-card {
+  display: flex;
+  align-items: stretch;
+  background: var(--fc-card-bg, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--fc-border, rgba(255, 255, 255, 0.08));
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: default;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.notif-card.notif-unread {
+  cursor: pointer;
+  background: var(--fc-card-bg-active, rgba(255, 255, 255, 0.07));
+  border-color: var(--fc-border-active, rgba(255, 255, 255, 0.16));
+}
+.notif-card.notif-unread:hover {
+  background: var(--fc-card-bg-hover, rgba(255, 255, 255, 0.1));
+}
+/* level 色条（左侧竖条） */
+.notif-card-bar {
+  width: 4px;
+  flex-shrink: 0;
+  background: #8a8a8a; /* level 1 默认灰 */
+}
+.notif-level-1 .notif-card-bar { background: #8a8a8a; }
+.notif-level-2 .notif-card-bar { background: #4a9eff; } /* normal 灵动岛蓝 */
+.notif-level-3 .notif-card-bar { background: #ff9f40; }
+.notif-level-4 .notif-card-bar { background: #ff4d4f; } /* spirit 灵宠红 */
+
+.notif-card-body {
+  flex: 1;
+  padding: 12px 14px;
+  min-width: 0;
+}
+.notif-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.notif-emoji {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+.notif-title {
+  font-weight: 600;
+  font-size: var(--fc-text-sm);
+  color: var(--fc-text-primary);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notif-unread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4d4f;
+  flex-shrink: 0;
+}
+.notif-text {
+  font-size: var(--fc-text-sm);
+  color: var(--fc-text-secondary);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.notif-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: var(--fc-text-xs);
+  color: var(--fc-text-tertiary);
+}
+.notif-display-count {
+  opacity: 0.7;
+}

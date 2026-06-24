@@ -7,7 +7,8 @@ import { FridayBridge } from './friday-bridge';
 import { createFridayNotifyServer } from './friday-notify-server';
 import { registerIpcHandlers } from './ipc-handlers';
 import { getApiKey } from './ai-service';
-import { getDatabase, closeDatabase } from './database';
+import { getDatabase, closeDatabase, insertFridayNotification, listFridayNotifications, getUnreadNotificationCount, markNotificationsRead, clearNotifications, NotificationRecord } from './database';
+import type { NotifyRequestContext, NotifyHandleResult } from './friday-notify-server';
 import { CatAlert, FlowState } from '../shared/types';
 import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } from '../shared/pet-spec';
 import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
@@ -172,6 +173,24 @@ app.whenReady().then(async () => {
     return { ok: true, level: currentPetLevel, spiritName: getSpiritPetSpec(currentPetLevel).spiritName };
   });
 
+  // ========== Friday 通知历史 / 未读 IPC ==========
+  ipcMain.handle('notifications:list', (_e, opts?: { limit?: number; offset?: number; onlyUnread?: boolean }) => {
+    return listFridayNotifications(opts ?? {});
+  });
+  ipcMain.handle('notifications:unread-count', () => {
+    return getUnreadNotificationCount();
+  });
+  ipcMain.handle('notifications:mark-read', (_e, payload?: { id?: number; all?: boolean }) => {
+    const updated = markNotificationsRead(payload ?? {});
+    if (updated > 0) notifyRendererUnreadUpdated();
+    return { updated };
+  });
+  ipcMain.handle('notifications:clear', (_e, payload?: { onlyRead?: boolean }) => {
+    const deleted = clearNotifications(payload ?? {});
+    notifyRendererUnreadUpdated();
+    return { deleted };
+  });
+
   // 创建系统托盘
   createTray();
 
@@ -184,7 +203,7 @@ app.whenReady().then(async () => {
   // Friday 反向通知通道：让星期五能调用专注喵灵动岛/灵宠通知（localhost 无鉴权）
   createFridayNotifyServer({
     port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
-    onNotify: showCatNotification,
+    onNotify: handleFridayNotification,
   });
 
   // 设置猫咪提示处理
@@ -476,6 +495,52 @@ function createMainWindow(page: string): void {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+// ============================================
+// Friday 通知：持久化 + 实时显示（叠加非替换）
+// 设计见 artifacts/design.md §4
+// ============================================
+
+/**
+ * 处理 friday 下发的通知：先落库（SQLite），再走原实时显示流。
+ * 顺序：持久化在前（同步快、WAL），显示在后（异步动画）。
+ * - insert 失败（如库损坏）catch 吞错，继续显示——持久化失败不降级实时显示。
+ * - 落库返回 { id, stored } 透传给 server 写入响应体（friday 可判重）。
+ */
+function handleFridayNotification(
+  alert: CatAlert,
+  ctx: NotifyRequestContext,
+): NotifyHandleResult {
+  let result: NotifyHandleResult = {};
+  try {
+    result = insertFridayNotification(alert, {
+      source: 'friday',
+      ext_id: ctx.ext_id ?? null,
+      title: ctx.title ?? null,
+      ttl_ms: ctx.ttl_ms ?? null,
+    });
+    if (result.stored) {
+      // 仅真正新增时推未读角标刷新（去重命中不重复推）
+      notifyRendererUnreadUpdated();
+    }
+  } catch (e) {
+    console.warn('[FridayNotify] persist failed (display continues):', e instanceof Error ? e.message : String(e));
+  }
+
+  // 实时显示流零改动（灵动岛下拉 / 灵宠飞入）
+  showCatNotification(alert);
+  return result;
+}
+
+/** 向主窗口渲染进程推送未读角标刷新（无需轮询） */
+function notifyRendererUnreadUpdated(): void {
+  try {
+    const count = getUnreadNotificationCount();
+    mainWindow?.webContents?.send('notifications:unread-updated', count);
+  } catch {
+    // mainWindow 未就绪 / 已销毁时静默忽略
+  }
 }
 
 function showCatNotification(alert: CatAlert): void {

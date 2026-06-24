@@ -77,4 +77,18 @@ contextBridge.exposeInMainWorld('focusCatApi', {
 
   // ===== 灵宠变身（Spirit Pet Morph）=====
   triggerSpiritPet: () => ipcRenderer.invoke('pet:trigger-spirit'),
+
+  // ===== Friday 通知历史 / 未读 =====
+  listNotifications: (opts?: { limit?: number; offset?: number; onlyUnread?: boolean }) =>
+    ipcRenderer.invoke('notifications:list', opts),
+  getUnreadNotificationCount: () => ipcRenderer.invoke('notifications:unread-count'),
+  markNotificationRead: (id: number) => ipcRenderer.invoke('notifications:mark-read', { id }),
+  markAllNotificationsRead: () => ipcRenderer.invoke('notifications:mark-read', { all: true }),
+  clearNotifications: (onlyRead?: boolean) => ipcRenderer.invoke('notifications:clear', { onlyRead }),
+  // 未读角标刷新推送（主进程 → 渲染）
+  onUnreadUpdated: (callback: (count: number) => void) => {
+    const handler = (_event: any, count: number) => callback(count);
+    ipcRenderer.on('notifications:unread-updated', handler);
+    return () => { ipcRenderer.removeListener('notifications:unread-updated', handler); };
+  },
 });

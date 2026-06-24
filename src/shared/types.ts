@@ -459,6 +459,22 @@ export interface CatAlert {
   category?: 'normal' | 'spirit';
 }
 
+/** Friday 通知历史记录（friday_notifications 表行 → TS，主进程/渲染进程共享） */
+export interface NotificationRecord {
+  id: number;
+  ext_id: string | null;
+  received_at: number;
+  level: number;
+  title: string | null;
+  body: string;
+  emoji: string;
+  channel: 'normal' | 'spirit';
+  source: string;
+  read_at: number | null;
+  ttl_ms: number | null;
+  display_count: number;
+}
+
 /** 应用设置 */
 export interface AppSettings {
   apiKey: string;

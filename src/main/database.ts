@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
-import { DailyReport, WorkModeStats, ScreenshotInsight, GitSnapshot } from '../shared/types';
+import { DailyReport, WorkModeStats, ScreenshotInsight, GitSnapshot, TimelineDistribution, DistributionItem } from '../shared/types';
 
 const DATA_DIR = path.join(os.homedir(), '.focuscat');
 const LEGACY_DATA_DIR = path.join(os.homedir(), '.flowcoach');
@@ -456,6 +456,82 @@ export function getTimelineEntries(startTs: number, endTs: number) {
     activityDetail: row.activity_detail,
     contentCategory: row.content_category,
   }));
+}
+
+/** 活动类型标签映射（与 report-scheduler.calculateActivityDistribution 保持一致口径） */
+const ACTIVITY_LABELS: Record<string, string> = {
+  coding: '编码', ai_collab: 'AI 协作', reading_docs: '阅读文档', browsing: '浏览', chatting: '聊天',
+  meeting: '会议', designing: '设计', debugging: '调试', idle: '空闲',
+  entertainment: '娱乐', unknown: '其他',
+};
+
+/** 工作模式标签映射 */
+const WORKMODE_LABELS: Record<string, string> = {
+  deep_work: '深度工作', shallow_work: '浅层工作', communication: '沟通协作',
+  context_switch_tax: '上下文切换税', low_efficiency: '低效消耗',
+  entertainment: '娱乐', unknown: '其他',
+};
+
+/** 时间线看板聚合分布：单次范围查询返回活动/项目/工作模式分布 + 小时/每日直方图 */
+export function getTimelineDistribution(startTs: number, endTs: number): TimelineDistribution {
+  const db = getDatabase();
+
+  // 活动类型分布
+  const activityRows = db.prepare(`
+    SELECT primary_activity as key, COUNT(*) as cnt
+    FROM screenshot_insights WHERE timestamp BETWEEN ? AND ?
+    GROUP BY primary_activity ORDER BY cnt DESC
+  `).all(startTs, endTs) as Array<{ key: string; cnt: number }>;
+  const activityDistribution: DistributionItem[] = activityRows.map(r => ({
+    key: r.key, label: ACTIVITY_LABELS[r.key] || r.key, minutes: r.cnt,
+  }));
+
+  // 项目分布（空 → '其他'）
+  const projectRows = db.prepare(`
+    SELECT COALESCE(NULLIF(project_name, ''), '其他') as key, COUNT(*) as cnt
+    FROM screenshot_insights WHERE timestamp BETWEEN ? AND ?
+    GROUP BY key ORDER BY cnt DESC
+  `).all(startTs, endTs) as Array<{ key: string; cnt: number }>;
+  const projectDistribution: DistributionItem[] = projectRows.map(r => ({
+    key: r.key, label: r.key, minutes: r.cnt,
+  }));
+
+  // 工作模式分布（content_category）
+  const modeRows = db.prepare(`
+    SELECT content_category as key, COUNT(*) as cnt
+    FROM screenshot_insights WHERE timestamp BETWEEN ? AND ?
+    GROUP BY content_category ORDER BY cnt DESC
+  `).all(startTs, endTs) as Array<{ key: string; cnt: number }>;
+  const workModeDistribution: DistributionItem[] = modeRows.map(r => ({
+    key: r.key, label: WORKMODE_LABELS[r.key] || r.key, minutes: r.cnt,
+  }));
+
+  // 小时直方图（24 桶，localtime）
+  const hourlyRows = db.prepare(`
+    SELECT cast(strftime('%H', timestamp/1000, 'unixepoch', 'localtime') as integer) as hour, COUNT(*) as cnt
+    FROM screenshot_insights WHERE timestamp BETWEEN ? AND ?
+    GROUP BY hour
+  `).all(startTs, endTs) as Array<{ hour: number; cnt: number }>;
+  const hourlyHistogram = new Array(24).fill(0);
+  for (const r of hourlyRows) {
+    if (r.hour >= 0 && r.hour < 24) hourlyHistogram[r.hour] = r.cnt;
+  }
+
+  // 每日直方图（范围内每个有数据的日子）
+  const dailyRows = db.prepare(`
+    SELECT strftime('%Y-%m-%d', timestamp/1000, 'unixepoch', 'localtime') as date, COUNT(*) as cnt
+    FROM screenshot_insights WHERE timestamp BETWEEN ? AND ?
+    GROUP BY date ORDER BY date ASC
+  `).all(startTs, endTs) as Array<{ date: string; cnt: number }>;
+  const dailyHistogram = dailyRows.map(r => ({ date: r.date, minutes: r.cnt }));
+
+  const totalMinutes = activityRows.reduce((s, r) => s + r.cnt, 0);
+
+  return {
+    activityDistribution, projectDistribution, workModeDistribution,
+    hourlyHistogram, dailyHistogram,
+    totals: { insightCount: totalMinutes, minutes: totalMinutes },
+  };
 }
 
 /** 获取热力图聚合数据（按小时聚合，基于截屏洞察） */

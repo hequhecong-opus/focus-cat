@@ -444,3 +444,84 @@ input:checked + .toggle-slider:before { transform: translateX(20px); }
 .at-checkpoint-time { font-size: 12px; color: #999; margin-bottom: 4px; }
 .at-checkpoint-desc { color: #444; margin-bottom: 4px; }
 .at-checkpoint-next { color: #1565c0; font-size: 12px; }
+
+/* ===== AgentTask 看板 + 时间线看板新增样式 ===== */
+
+/* 视图 tab（复用 review-tabs 视觉） */
+.at-view-tabs { margin-bottom: 20px; }
+
+/* 维度切换行 */
+.at-dim-row { display: flex; gap: 8px; margin-bottom: 16px; }
+
+/* 筛选条 */
+.at-filter-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
+.at-filter-dropdown { position: relative; outline: none; }
+.at-filter-trigger {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 6px 14px; background: white; border: 1px solid #e0e0e0; border-radius: 8px;
+  font-size: 13px; color: #555; cursor: pointer; transition: all 0.15s;
+}
+.at-filter-trigger:hover { border-color: #4caf50; color: #4caf50; }
+.at-filter-caret { font-size: 10px; color: #aaa; }
+.at-filter-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 10;
+  min-width: 180px; background: white; border: 1px solid #e0e0e0; border-radius: 10px;
+  padding: 6px; box-shadow: 0 6px 20px rgba(0,0,0,0.1);
+}
+.at-filter-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px; font-size: 13px; color: #444; cursor: pointer; border-radius: 6px;
+}
+.at-filter-item:hover { background: #f5f5f5; }
+.at-checkbox {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border: 1.5px solid #ccc; border-radius: 4px;
+  font-size: 11px; color: white; flex-shrink: 0;
+}
+.at-checkbox-checked { background: #4caf50; border-color: #4caf50; }
+
+/* 状态分布堆叠条 */
+.at-statusbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: #f0f0f0; }
+.at-statusbar-seg { transition: width 0.3s; min-width: 2px; }
+.at-statusbar-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; }
+.at-statusbar-legend-item { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #777; }
+.at-statusbar-count { color: #bbb; margin-left: 4px; }
+
+/* 趋势条形图（天/周/月） */
+.at-trend-chart { display: flex; align-items: flex-end; gap: 6px; height: 200px; padding: 12px 4px 0; overflow-x: auto; }
+.at-trend-col { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 28px; flex: 1; }
+.at-trend-bar-wrap { display: flex; align-items: flex-end; height: 160px; width: 100%; justify-content: center; }
+.at-trend-bar {
+  width: 60%; min-width: 12px; border-radius: 4px 4px 0 0;
+  display: flex; flex-direction: column-reverse; overflow: hidden;
+  background: #e0e0e0;
+}
+.at-trend-bar-success { background: linear-gradient(180deg, #66bb6a, #4caf50); }
+.at-trend-bar-other { background: #e0e0e0; }
+.at-trend-count { font-size: 11px; color: #666; font-weight: 600; }
+.at-trend-label { font-size: 10px; color: #aaa; }
+
+/* ===== 时间线看板 ===== */
+
+/* 直方图通用 */
+.tl-histogram { display: flex; align-items: flex-end; gap: 4px; height: 180px; padding: 12px 4px 0; overflow-x: auto; }
+.tl-hist-col { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 1; min-width: 18px; }
+.tl-hist-bar-wrap { display: flex; align-items: flex-end; height: 140px; width: 100%; justify-content: center; }
+.tl-hist-bar {
+  width: 70%; border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #66bb6a, #4caf50);
+  transition: height 0.3s;
+}
+.tl-hist-bar-peak { background: linear-gradient(180deg, #ffa726, #fb8c00); }
+.tl-hist-bar-empty { background: #f0f0f0; }
+.tl-hist-label { font-size: 10px; color: #aaa; }
+.tl-hist-count { font-size: 10px; color: #888; font-weight: 600; }
+.tl-hist-note { margin-top: 10px; font-size: 12px; color: #888; }
+
+/* 日期聚类头 */
+.tl-day-group { margin-bottom: 24px; }
+.tl-day-header {
+  font-size: 13px; font-weight: 600; color: #555;
+  padding: 6px 12px; margin-bottom: 10px;
+  background: #f5f5f5; border-radius: 8px; border-left: 3px solid #4caf50;
+}

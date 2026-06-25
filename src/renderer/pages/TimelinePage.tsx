@@ -71,9 +71,11 @@ function DistributionBoard({ getTimeRange }: { getTimeRange: () => [number, numb
   const [dist, setDist] = useState<TimelineDistribution | null>(null);
   const [stats, setStats] = useState<{ eventCount: number; insightCount: number; firstEventTs: number | null; lastEventTs: number | null; focusMinutes: number; topActivity: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const [s, e] = getTimeRange();
       const [d, st] = await Promise.all([
@@ -82,12 +84,26 @@ function DistributionBoard({ getTimeRange }: { getTimeRange: () => [number, numb
       ]);
       setDist(d);
       setStats(st);
+    } catch (err) {
+      // 显式捕获 IPC/查询错误，避免被下面的空态伪装成"无数据"
+      console.error('[DistributionBoard] load failed:', err);
+      setError(err instanceof Error ? err.message : String(err));
     } finally { setLoading(false); }
   }, [getTimeRange]);
 
   useEffect(() => { load(); }, [load]);
 
   if (loading) return <div className="loading-state">加载中...</div>;
+  if (error) {
+    return (
+      <div className="empty-state">
+        <div className="empty-emoji">⚠️</div>
+        <p>分布数据加载失败</p>
+        <p className="empty-hint">{error}</p>
+        <button className="filter-btn" onClick={load}>重试</button>
+      </div>
+    );
+  }
   if (!dist || dist.totals.insightCount === 0) {
     return (
       <div className="empty-state">

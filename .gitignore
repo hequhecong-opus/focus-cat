@@ -11,3 +11,4 @@ tsconfig.main.tsbuildinfo
 package-lock.json
 /.backups/
 /.worktrees/
+node_modules

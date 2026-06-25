@@ -15,6 +15,14 @@ const CONTEXT_RETENTION_MS = 15 * 60 * 1000;
 /** 提示历史保留条数 */
 const ALERT_HISTORY_SIZE = 10;
 
+// ===== 心流转换 alert 节流参数（design.md §二 X.1） =====
+/** 进心流 / 心流恢复 去重窗：同 flowDescription 在此窗内已弹过则不重复（ms） */
+const FLOW_ALERT_DEDUP_MS = 30 * 60 * 1000;
+/** 被打断 仅当上一次 in_flow 持续 ≥ 该分钟数才弹（避免状态抖动 flicker 刷屏） */
+const FLOW_ALERT_DISTRACT_MIN_FLOW_MIN = 5;
+/** 被打断 频率窗：连续被打断时最多每该 ms 数弹一次（聚合高频打断） */
+const FLOW_ALERT_DISTRACT_COOLDOWN_MS = 10 * 60 * 1000;
+
 /** 上下文中的单条事件记录 */
 interface ContextEvent {
   timestamp: number;
@@ -61,6 +69,22 @@ export class CatAdvisor extends EventEmitter {
   /** 心流状态变更监听器引用（stop 时移除，避免泄漏） */
   private flowStateHandler: ((change: FlowStateChange) => void) | null = null;
 
+  // ===== 心流转换 alert 节流追踪（design.md §二 X.1） =====
+  /** 最近一次进入 in_flow 的时间戳（无论是否弹 alert；供"被打断最小持续"判定） */
+  private lastFlowEnterTimestamp: number = 0;
+  /** 最近一次弹出的"进心流/心流恢复"alert 的 flowDescription（供去重） */
+  private lastFlowEnterDesc: string = '';
+  /** 最近一次弹出"进心流/心流恢复"alert 的时间戳 */
+  private lastFlowEnterAlertTime: number = 0;
+  /** 最近一次弹出"被打断"alert 的时间戳（供频率窗） */
+  private lastDistractAlertTime: number = 0;
+  /**
+   * friday 可达性探针（由 collector 注入 FridayBridge.isReachable）。
+   * 用于灰度门控（FRIDAY_FLOW_ALERT_MIGRATED=true）：可达→本地抑制信任 friday；
+   * 不可达 / 未注入→本地兜底节流规则。默认 false（视为不可达，本地兜底）。
+   */
+  private fridayReachableCheck: (() => boolean) | null = null;
+
   constructor(flowMachine: FlowStateMachine) {
     super();
     this.flowMachine = flowMachine;
@@ -69,6 +93,14 @@ export class CatAdvisor extends EventEmitter {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+  }
+
+  /**
+   * 注入 friday 可达性探针（由 collector 在 start 时调用）。
+   * 用于心流转换 alert 灰度门控（FRIDAY_FLOW_ALERT_MIGRATED=true 时可达→抑制本地 emit）。
+   */
+  setFridayReachableCheck(fn: (() => boolean) | null): void {
+    this.fridayReachableCheck = fn;
   }
 
   /** 清理定时器（应用退出时调用） */
@@ -184,9 +216,36 @@ export class CatAdvisor extends EventEmitter {
       const desc = change.flowDescription ? ` [${change.flowDescription}]` : '';
       this.pushEvent('flow_state', `${change.previousState} → ${change.currentState}（${change.triggerReason}）${desc}`);
 
-      // 心流进入/退出时直接发出语义化 toast，不走心跳延迟
+      // 追踪 in_flow 进入时间（供"被打断最小持续"判定），无论后续是否弹 alert
+      if (change.currentState === 'in_flow') {
+        this.lastFlowEnterTimestamp = change.timestamp;
+      }
+
+      // 心流进入/退出时构建语义化 toast
       const flowAlert = this.buildFlowTransitionAlert(change);
+
+      // X.1 本地智能节流：命中节流（去重/最小持续/频率窗）→ 不弹，走心跳评估
+      if (flowAlert && this.shouldThrottleFlowAlert(change, flowAlert)) {
+        console.log(`[CatAdvisor] Flow alert throttled: ${flowAlert.message}`);
+        this.requestHeartbeat();
+        return;
+      }
+
       if (flowAlert) {
+        // X.2 灰度门控（镜像 FRIDAY_HEARTBEAT_MIGRATED）：
+        //   friday 接管心流转换决策时本地不弹——friday event-subscriber 已收到
+        //   focus_cat.flow_state_change 事件并注入 agent 循环，由 friday 决定是否 notify_cat。
+        //   friday 不可达（熔断打开/未配置）→ 本地兜底节流规则弹，保证不黑屏。
+        const migrated = process.env.FRIDAY_FLOW_ALERT_MIGRATED === 'true';
+        const fridayReachable = this.fridayReachableCheck?.() ?? false;
+        if (migrated && fridayReachable) {
+          console.log(`[CatAdvisor] Flow alert suppressed (friday reachable, migrated): ${flowAlert.message}`);
+          this.requestHeartbeat();
+          return;
+        }
+
+        // 实际弹出：先记节流追踪（仅在真正 emit 时更新，避免抑制时误记去重）
+        this.recordFlowAlertEmit(change, flowAlert);
         this.alertHistory.push({ timestamp: flowAlert.timestamp, message: flowAlert.message, level: flowAlert.level });
         if (this.alertHistory.length > ALERT_HISTORY_SIZE) {
           this.alertHistory.shift();
@@ -239,6 +298,61 @@ export class CatAdvisor extends EventEmitter {
     }
 
     return null;
+  }
+
+  // ===== 心流转换 alert 节流 / 灰度门控（design.md §二 X.1 / X.2） =====
+
+  /**
+   * 判断本次心流转换 alert 是否应被本地节流命中（去重/最小持续/频率窗）。
+   * 仅在 FRIDAY_FLOW_ALERT_THROTTLE !== 'false'（默认开）时生效；紧急回滚置 'false' 关闭。
+   * 命中节流 → setupFlowStateListener 不 emit，改走 requestHeartbeat（信息已进 contextEvents）。
+   * 只读追踪字段，不 mutate（mutate 在 recordFlowAlertEmit，仅真正 emit 时调用）。
+   */
+  private shouldThrottleFlowAlert(change: FlowStateChange, alert: CatAlert): boolean {
+    if (process.env.FRIDAY_FLOW_ALERT_THROTTLE === 'false') return false;
+
+    const { previousState, currentState, flowDescription } = change;
+    const now = Date.now();
+
+    // 进心流 / 心流恢复：同 flowDescription 30min 内已弹过 → 去重
+    if (currentState === 'in_flow') {
+      const desc = flowDescription || '深度工作';
+      if (this.lastFlowEnterDesc === desc && now - this.lastFlowEnterAlertTime < FLOW_ALERT_DEDUP_MS) {
+        return true;
+      }
+      return false;
+    }
+
+    // 被打断（in_flow → distracted）：最小持续 + 频率窗
+    if (currentState === 'distracted' && previousState === 'in_flow') {
+      const flowDurationMin = this.lastFlowEnterTimestamp > 0
+        ? (change.timestamp - this.lastFlowEnterTimestamp) / 60000
+        : Infinity;
+      if (flowDurationMin < FLOW_ALERT_DISTRACT_MIN_FLOW_MIN) {
+        return true;
+      }
+      if (now - this.lastDistractAlertTime < FLOW_ALERT_DISTRACT_COOLDOWN_MS) {
+        return true;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  /**
+   * 在真正 emit 心流转换 alert 后更新节流追踪字段。
+   * 必须在通过灰度门控、确认要 emit 时调用（避免抑制时误记导致后续误去重）。
+   */
+  private recordFlowAlertEmit(change: FlowStateChange, alert: CatAlert): void {
+    const { currentState, flowDescription } = change;
+    const now = Date.now();
+    if (currentState === 'in_flow') {
+      this.lastFlowEnterDesc = flowDescription || '深度工作';
+      this.lastFlowEnterAlertTime = now;
+    } else if (currentState === 'distracted') {
+      this.lastDistractAlertTime = now;
+    }
   }
 
   // ===== 心跳决策核心 =====

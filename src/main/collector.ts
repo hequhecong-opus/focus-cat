@@ -112,6 +112,10 @@ export class Collector {
 
   async start(): Promise<void> {
     try {
+      // 注入 friday 可达性探针给 cat-advisor（心流转换 alert 灰度门控用，design.md §二 X.2）。
+      // 必须在 setupHelperEvents（可能触发 flowMachine.stateChange）之前注入。
+      this.advisor.setFridayReachableCheck(() => this.fridayBridge?.isReachable() ?? false);
+
       this.setupHelperEvents();
       this.setupScreenshotEvents();
       // this.setupGitEvents();

@@ -9,3 +9,5 @@ resources/FocusCatHelper
 identifier.sqlite
 tsconfig.main.tsbuildinfo
 package-lock.json
+/.backups/
+/.worktrees/

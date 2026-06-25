@@ -1,5 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { DailyReport } from '../../shared/types';
+import { DailyReport, DimensionScore, PeriodPreAnalysis } from '../../shared/types';
+
+function todayDateStr(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = (now.getMonth() + 1).toString().padStart(2, '0');
+  const day = now.getDate().toString().padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 export function TodayPage() {
   const [stats, setStats] = useState({ eventCount: 0, insightCount: 0, focusMinutes: 0, topActivity: null as string | null });
@@ -7,6 +15,7 @@ export function TodayPage() {
   const [heatmapData, setHeatmapData] = useState<Array<{ date: string; hour: number; count: number }>>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(todayDateStr());
 
   const loadData = useCallback(async () => {
     try {
@@ -30,7 +39,8 @@ export function TodayPage() {
   const handleGenerate = async () => {
     setGenerating(true);
     try {
-      await window.focusCatApi.generateReportNow();
+      const dateParam = selectedDate !== todayDateStr() ? selectedDate : undefined;
+      await window.focusCatApi.generateReportNow(dateParam);
       const rpts = await window.focusCatApi.getRecentReports(1);
       if (rpts.length > 0) setReport(rpts[0]);
     } finally { setGenerating(false); }
@@ -52,9 +62,17 @@ export function TodayPage() {
       <div className="today-overview">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3>工作概览</h3>
-          <button className="btn-small" onClick={handleGenerate} disabled={generating}>
-            {generating ? '生成中...' : '生成日报'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              style={{ fontSize: 13, padding: '2px 6px', borderRadius: 4, border: '1px solid #ddd' }}
+            />
+            <button className="btn-small" onClick={handleGenerate} disabled={generating}>
+              {generating ? '生成中...' : '生成日报'}
+            </button>
+          </div>
         </div>
         <p className="today-overview-text">{report ? report.narrative : '数据收集中，稍后自动生成工作概览'}</p>
         <div className="stats-row" style={{ marginTop: 16 }}>
@@ -75,8 +93,10 @@ function ReportDetail({ report }: { report: DailyReport }) {
   const hasTimeline = report.workTimeline && report.workTimeline.length > 0;
   const hasDiagnosis = report.diagnosis && report.diagnosis.length > 0;
   const hasSuggestions = report.structuredSuggestions && report.structuredSuggestions.length > 0;
+  const hasDimensions = !!report.dimensionScores;
+  const hasPeriods = report.periodAnalyses && report.periodAnalyses.length > 0;
 
-  if (!hasTimeline && !hasDiagnosis && !hasSuggestions) return null;
+  if (!hasTimeline && !hasDiagnosis && !hasSuggestions && !hasDimensions && !hasPeriods) return null;
 
   const categoryColors: Record<string, string> = {
     deep_work: '#4caf50', communication: '#ff9800', browsing: '#2196f3', break: '#9e9e9e', other: '#607d8b',
@@ -87,6 +107,8 @@ function ReportDetail({ report }: { report: DailyReport }) {
 
   return (
     <>
+      {hasDimensions && <DimensionScoresBlock scores={report.dimensionScores!} />}
+
       {hasTimeline && (
         <div className="report-section">
           <h3 className="section-title">工作流水线</h3>
@@ -136,8 +158,86 @@ function ReportDetail({ report }: { report: DailyReport }) {
           </div>
         </div>
       )}
+
+      {hasPeriods && <PeriodAnalysesBlock periods={report.periodAnalyses!} />}
     </>
   );
+}
+
+const DIMENSION_LABELS: Record<string, string> = {
+  deepProductivity: 'D1 深度产出',
+  attentionHealth: 'D2 注意力健康',
+  aiCollabEfficiency: 'D3 AI 协作效能',
+  workPace: 'D4 工作节奏',
+  communicationQuality: 'D5 沟通协作',
+};
+
+function scoreClass(score: number): string {
+  if (score >= 7) return 'dimension-score-good';
+  if (score >= 5) return 'dimension-score-mid';
+  return 'dimension-score-bad';
+}
+
+function trendClass(trend: '↑' | '↓' | '→'): string {
+  if (trend === '↑') return 'dimension-trend-up';
+  if (trend === '↓') return 'dimension-trend-down';
+  return 'dimension-trend-flat';
+}
+
+function DimensionScoresBlock({ scores }: { scores: NonNullable<DailyReport['dimensionScores']> }) {
+  const entries: Array<[string, DimensionScore]> = [
+    ['deepProductivity', scores.deepProductivity],
+    ['attentionHealth', scores.attentionHealth],
+    ['aiCollabEfficiency', scores.aiCollabEfficiency],
+    ['workPace', scores.workPace],
+    ['communicationQuality', scores.communicationQuality],
+  ];
+
+  return (
+    <div className="report-section">
+      <h3 className="section-title">5 维度评分</h3>
+      <div className="dimension-grid">
+        {entries.map(([key, dim]) => (
+          <div className="dimension-card" key={key}>
+            <div className="dimension-name">{DIMENSION_LABELS[key] || key}</div>
+            <div className="dimension-score-row">
+              <span className={`dimension-score ${scoreClass(dim.score)}`}>{dim.score}</span>
+              <span className={`dimension-trend ${trendClass(dim.trend)}`}>{dim.trend}</span>
+            </div>
+            <div className="dimension-detail">{dim.detail}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PeriodAnalysesBlock({ periods }: { periods: PeriodPreAnalysis[] }) {
+  return (
+    <div className="report-section">
+      <h3 className="section-title">分时段预分析</h3>
+      <div className="period-grid">
+        {periods.map((p, i) => (
+          <div className="period-card" key={i}>
+            <div className="period-label">{p.periodLabel}</div>
+            <div className="period-summary">{p.periodSummary}</div>
+            <div className="period-meta">
+              <span className={`tag period-quality-${p.flowQuality}`}>心流 {flowQualityLabel(p.flowQuality)}</span>
+              <span className="tag">产出 {p.productivityScore}/10</span>
+              {p.projectFocus && <span className="tag">{p.projectFocus}</span>}
+            </div>
+            {p.interruptionDetail.length > 0 && (
+              <div className="dimension-detail">打断 {p.interruptionDetail.length} 次</div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function flowQualityLabel(q: 'high' | 'medium' | 'low'): string {
+  return q === 'high' ? '高' : q === 'medium' ? '中' : '低';
 }
 
 function MiniHeatmap({ data }: { data: Array<{ date: string; hour: number; count: number }> }) {

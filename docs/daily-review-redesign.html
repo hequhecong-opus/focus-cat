@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>每日回顾系统性改造 · 设计文档</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+    color: #1d1d1f;
+    background: #fff;
+    line-height: 1.8;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 60px 32px 80px; }
+
+  h1 { font-size: 28px; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.5px; }
+  .lead { color: #6e6e73; font-size: 15px; margin-bottom: 52px; }
+  h2 {
+    font-size: 20px; font-weight: 600; margin: 56px 0 16px;
+    padding-bottom: 8px; border-bottom: 1px solid #d2d2d7;
+    color: #1d1d1f; letter-spacing: -0.3px;
+  }
+  h3 { font-size: 16px; font-weight: 600; margin: 32px 0 10px; color: #1d1d1f; }
+  h4 { font-size: 14px; font-weight: 600; margin: 20px 0 8px; color: #424245; }
+  p { margin: 8px 0; font-size: 14px; color: #424245; }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13px; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #e8e8ed; }
+  th { font-weight: 600; color: #1d1d1f; background: #f5f5f7; }
+  td { color: #424245; }
+
+  code {
+    font-family: "SF Mono", "Fira Code", Menlo, monospace;
+    font-size: 12.5px; background: #f5f5f7; padding: 2px 6px;
+    border-radius: 4px; color: #1d1d1f;
+  }
+  pre {
+    background: #f5f5f7; border-radius: 8px; padding: 16px 20px;
+    font-family: "SF Mono", Menlo, monospace; font-size: 12.5px;
+    line-height: 1.6; overflow-x: auto; margin: 12px 0 20px; color: #424245;
+  }
+
+  ul, ol { margin: 8px 0 8px 22px; font-size: 14px; color: #424245; }
+  li { margin: 4px 0; }
+
+  .diagram { margin: 20px 0 28px; overflow-x: auto; }
+  .diagram svg { display: block; margin: 0 auto; }
+
+  .toc { margin-bottom: 48px; }
+  .toc-title { font-size: 13px; font-weight: 600; color: #6e6e73; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px; }
+  .toc ol { margin: 0 0 0 18px; font-size: 14px; }
+  .toc li { margin: 3px 0; }
+  .toc a { color: #0066cc; text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 500;
+    padding: 1px 8px; border-radius: 4px; margin-left: 6px; vertical-align: middle;
+  }
+  .tag-new { background: #dcfce7; color: #166534; }
+  .tag-mod { background: #fef9c3; color: #854d0e; }
+
+  .mod-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 20px; }
+  @media (max-width: 640px) { .mod-grid { grid-template-columns: 1fr; } }
+  .mod {
+    border: 1px solid #e8e8ed; border-radius: 8px; padding: 14px 16px;
+  }
+  .mod-name { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: #1d1d1f; }
+  .mod p { font-size: 13px; margin: 2px 0; }
+
+  hr { border: none; border-top: 1px solid #e8e8ed; margin: 48px 0; }
+  .footer { text-align: center; color: #a1a1a6; font-size: 12px; margin-top: 64px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>每日回顾系统性改造</h1>
+<p class="lead">Focus Cat · 设计文档 · 2026-06-15 · owner: 何从</p>
+
+<div class="toc">
+  <div class="toc-title">目录</div>
+  <ol>
+    <li><a href="#s1">现状问题</a></li>
+    <li><a href="#s2">改造目标</a></li>
+    <li><a href="#s3">5 维度评价体系</a></li>
+    <li><a href="#s4">两阶段 LLM 分析策略</a></li>
+    <li><a href="#s5">语义打断替代裸切换</a></li>
+    <li><a href="#s6">历史趋势结构化</a></li>
+    <li><a href="#s7">Prompt 结构改造</a></li>
+    <li><a href="#s8">输出格式改造</a></li>
+    <li><a href="#s9">改动文件清单</a></li>
+    <li><a href="#s10">风险与注意事项</a></li>
+  </ol>
+</div>
+
+<!-- 1 -->
+<h2 id="s1">一、现状问题</h2>
+<p>当前每日回顾存在几个核心缺陷，导致 LLM 生成的日报不够公允、不够系统。</p>
+
+<table>
+  <tr><th>问题</th><th>表现</th><th>影响</th></tr>
+  <tr>
+    <td>维度失衡</td>
+    <td>App 切换次数作为裸数字直接呈现（如"580 次"）</td>
+    <td>LLM 容易被大数字吓到，误判为"切换过多"。实际上可能是 IDE + Terminal + 浏览器的正常联动</td>
+  </tr>
+  <tr>
+    <td>缺乏语义理解</td>
+    <td>不区分"同一任务内的工具联动"和"跨任务的注意力打断"</td>
+    <td>诊断不准确，建议缺乏针对性</td>
+  </tr>
+  <tr>
+    <td>信息密度过高</td>
+    <td>当天截屏洞察可能有 240+ 条，全部聚合后塞给 LLM</td>
+    <td>细节丢失，LLM 只能看到统计数字，无法感知时段特征</td>
+  </tr>
+  <tr>
+    <td>历史对比泛泛</td>
+    <td>近 7 天日报以纯文本粘贴到 Prompt 尾部</td>
+    <td>LLM 难以做结构化趋势分析和闭环追踪</td>
+  </tr>
+  <tr>
+    <td>权重缺失</td>
+    <td>没有明确的维度优先级</td>
+    <td>LLM 自行发挥时容易偏科（如过度关注切换次数）</td>
+  </tr>
+</table>
+
+<!-- 2 -->
+<h2 id="s2">二、改造目标</h2>
+<ul>
+  <li>建立 <b>5 维度评价体系</b>，覆盖深度产出、注意力健康、AI 协作效能、工作节奏、沟通协作质量</li>
+  <li>采用 <b>两阶段 LLM 分析</b>：flash 预分析 + plus 全局整合，解决信息密度问题</li>
+  <li>用 <b>语义打断</b> 替代裸 App 切换次数，让诊断更公允</li>
+  <li>实现 <b>结构化历史趋势</b> + 建议追踪闭环</li>
+  <li><b>权重由 LLM 自主判断</b>，而非硬编码，适应不同工作场景</li>
+</ul>
+
+<hr>
+
+<!-- 3 -->
+<h2 id="s3">三、5 维度评价体系</h2>
+<p>每个维度有明确的科学含义和核心指标。<b>权重不在 Prompt 中硬编码</b>，由 LLM 根据当天实际情况自主决定哪些维度更重要。</p>
+
+<div class="mod-grid">
+  <div class="mod">
+    <div class="mod-name">D1: 深度产出</div>
+    <p>真正产生高杠杆成果的时间占比与质量</p>
+    <p><code>deepWorkRatio</code> = deepWorkMinutes / totalWorkMinutes（健康线 ≥ 40%）</p>
+    <p><code>longestFlowMinutes</code>：最长心流时段（健康线 ≥ 60 分钟）</p>
+    <p><code>gitOutputDensity</code> = (commits × 20 + insertions / 50) / deepWorkMinutes</p>
+    <p><code>projectFocus</code>：项目时间分布集中度（Top1 项目占比）</p>
+  </div>
+  <div class="mod">
+    <div class="mod-name">D2: 注意力健康</div>
+    <p>注意力是否碎片化，打断是否有语义意义</p>
+    <p><code>semanticInterruptions</code>：从深度工作切到 IM/娱乐再恢复的次数（非裸切换）</p>
+    <p><code>avgRecoveryMinutes</code>：每次打断后恢复到深度工作的平均时长</p>
+    <p><code>fragmentationIndex</code> = semanticInterruptions × avgRecoveryMinutes / totalWorkMinutes（健康线 &lt; 0.05）</p>
+    <p><code>normalToolSwitches</code>：同一任务内多工具联动次数（不算打断）</p>
+  </div>
+  <div class="mod">
+    <div class="mod-name">D3: AI 协作效能</div>
+    <p>与 AI Agent 的协作质量与人机配合效率</p>
+    <p><code>agentTaskCompletionRate</code> = completedToday / (completedToday + failedToday)</p>
+    <p><code>humanDecisionLatency</code>：等待人工决策任务的平均等待时长</p>
+    <p><code>aiCollabTimeRatio</code>：截屏理解中 ai_collab 类活动时长 / totalWorkMinutes</p>
+    <p><code>agentTaskSaturation</code> = totalMinutes / 480（任务饱和度）</p>
+  </div>
+  <div class="mod">
+    <div class="mod-name">D4: 工作节奏</div>
+    <p>是否符合健康作息规律，劳逸结合程度</p>
+    <p><code>continuousWorkMax</code>：最长连续工作时段（健康线 ≤ 120 分钟）</p>
+    <p><code>breakCompliance</code>：午休 12:00-14:00、晚餐 18:00-19:00 是否真正休息</p>
+    <p><code>workStartEnd</code>：工作起止时间是否规律</p>
+    <p><code>overworkFlag</code>：总工作时长是否超过 10 小时</p>
+  </div>
+  <div class="mod">
+    <div class="mod-name">D5: 沟通协作质量 <span class="tag tag-new">NEW</span></div>
+    <p>IM 沟通是否高效、会议是否有产出、协作是否聚焦</p>
+    <p><code>communicationEfficiency</code>：沟通时长中"有明确主题/结论"的占比（基于截屏 chatContext）</p>
+    <p><code>meetingProductivity</code>：会议时长 vs 会后是否有代码/文档产出关联</p>
+    <p><code>contextSwitchToComm</code>：从深度工作切到沟通的频率及恢复成本</p>
+    <p><code>collaborationFocus</code>：沟通对象/群组的集中度（是否频繁切换对话）</p>
+  </div>
+</div>
+
+<h4>权重策略：LLM 自主判断</h4>
+<p>Prompt 中<b>不提供固定权重百分比</b>，而是引导 LLM 根据当天数据特征自主分配关注度：</p>
+<ul>
+  <li>如果某天 Agent 任务密集 → D3 权重自然上升</li>
+  <li>如果某天会议/IM 频繁 → D5 权重自然上升</li>
+  <li>如果某天深度工作占比极低 → D1 成为首要诊断维度</li>
+  <li>如果某天连续工作超 3 小时无休 → D4 成为首要诊断维度</li>
+</ul>
+<p>Prompt 指令示例：<i>"请根据今天的数据特征，自主判断哪些维度最值得重点关注，并在 diagnosis 中体现你的判断依据。"</i></p>
+
+<hr>
+
+<!-- 4 -->
+<h2 id="s4">四、两阶段 LLM 分析策略</h2>
+<p>当天截屏洞察可能有 240+ 条（每 2 分钟 × 8 小时），全部聚合后细节丢失。改为分时段预分析 + 全局整合。</p>
+
+<h3>Stage 1: 分时段 Flash 预分析</h3>
+
+<div class="diagram">
+<svg viewBox="0 0 780 120" width="780" height="120" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6e6e73"/>
+    </marker>
+  </defs>
+  <rect x="10" y="30" width="140" height="60" rx="6" fill="#f5f5f7" stroke="#d2d2d7"/>
+  <text x="80" y="56" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">截屏洞察</text>
+  <text x="80" y="74" text-anchor="middle" font-size="11" fill="#6e6e73">按 2h 切分为 4 批</text>
+
+  <line x1="150" y1="60" x2="190" y2="60" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#a1)"/>
+
+  <rect x="190" y="30" width="160" height="60" rx="6" fill="#e8f0fe" stroke="#93b4f5"/>
+  <text x="270" y="56" text-anchor="middle" font-size="12" font-weight="600" fill="#1a56db">qwen3.6-flash</text>
+  <text x="270" y="74" text-anchor="middle" font-size="11" fill="#6e6e73">4 次并行调用</text>
+
+  <line x1="350" y1="60" x2="390" y2="60" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#a1)"/>
+
+  <rect x="390" y="30" width="180" height="60" rx="6" fill="#dcfce7" stroke="#86efac"/>
+  <text x="480" y="56" text-anchor="middle" font-size="12" font-weight="600" fill="#166534">时段摘要 JSON</text>
+  <text x="480" y="74" text-anchor="middle" font-size="11" fill="#6e6e73">每段 2-3 句概括</text>
+</svg>
+</div>
+
+<table>
+  <tr><th>时段</th><th>时间范围</th><th>预估截屏数</th><th>模型</th></tr>
+  <tr><td>上午前半</td><td>09:00-11:00</td><td>~60 条</td><td>qwen3.6-flash</td></tr>
+  <tr><td>上午后半</td><td>11:00-13:00</td><td>~60 条</td><td>qwen3.6-flash</td></tr>
+  <tr><td>下午前半</td><td>13:00-15:00</td><td>~60 条</td><td>qwen3.6-flash</td></tr>
+  <tr><td>下午后半</td><td>15:00-17:00</td><td>~60 条</td><td>qwen3.6-flash</td></tr>
+</table>
+
+<h4>Flash 预分析输出格式</h4>
+<pre>{
+  "periodLabel": "上午前半 (09:00-11:00)",
+  "periodSummary": "该时段 2-3 句话概括",
+  "keyActivities": ["主要活动1", "主要活动2"],
+  "flowQuality": "high | medium | low",
+  "interruptionDetail": [
+    { "from": "IDE", "to": "钉钉", "recoveryMinutes": 8, "reason": "需求讨论" }
+  ],
+  "projectFocus": "focus-cat",
+  "communicationQuality": "focused | scattered | idle",
+  "productivityScore": 7
+}</pre>
+
+<h4>降级策略</h4>
+<ul>
+  <li>截屏洞察 ≤ 60 条（半天数据）→ 直接单次分析，不切分</li>
+  <li>某时段截屏洞察为 0 → 跳过该时段</li>
+  <li>Flash 调用失败 → 该时段标记为"数据不足"，不影响 Stage 2</li>
+</ul>
+
+<h3>Stage 2: Plus 全局整合</h3>
+
+<div class="diagram">
+<svg viewBox="0 0 780 120" width="780" height="120" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6e6e73"/>
+    </marker>
+  </defs>
+  <rect x="10" y="30" width="120" height="60" rx="6" fill="#f5f5f7" stroke="#d2d2d7"/>
+  <text x="70" y="56" text-anchor="middle" font-size="11" font-weight="600" fill="#1d1d1f">4 个时段摘要</text>
+
+  <line x1="130" y1="60" x2="150" y2="60" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#a2)"/>
+
+  <rect x="150" y="30" width="120" height="60" rx="6" fill="#f5f5f7" stroke="#d2d2d7"/>
+  <text x="210" y="56" text-anchor="middle" font-size="11" font-weight="600" fill="#1d1d1f">全天统计数据</text>
+
+  <line x1="270" y1="60" x2="290" y2="60" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#a2)"/>
+
+  <rect x="290" y="30" width="120" height="60" rx="6" fill="#f5f5f7" stroke="#d2d2d7"/>
+  <text x="350" y="56" text-anchor="middle" font-size="11" font-weight="600" fill="#1d1d1f">近 7 天趋势</text>
+
+  <line x1="410" y1="60" x2="430" y2="60" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#a2)"/>
+
+  <rect x="430" y="30" width="120" height="60" rx="6" fill="#f5f5f7" stroke="#d2d2d7"/>
+  <text x="490" y="56" text-anchor="middle" font-size="11" font-weight="600" fill="#1d1d1f">Agent 任务汇总</text>
+
+  <line x1="550" y1="60" x2="580" y2="60" stroke="#6e6e73" stroke-width="1.2" marker-end="url(#a2)"/>
+
+  <rect x="580" y="30" width="160" height="60" rx="6" fill="#e8f0fe" stroke="#93b4f5"/>
+  <text x="660" y="56" text-anchor="middle" font-size="12" font-weight="600" fill="#1a56db">qwen3.7-plus</text>
+  <text x="660" y="74" text-anchor="middle" font-size="11" fill="#6e6e73">生成最终日报</text>
+</svg>
+</div>
+
+<h4>优势</h4>
+<ul>
+  <li>每个时段有语义丰富的细节（不是只有聚合数字）</li>
+  <li>主模型收到的信息更结构化、更有洞察</li>
+  <li>截屏洞察的细节不会在聚合中丢失</li>
+  <li>成本可控：4 次 flash ≈ 4 × 2000 tokens，极低</li>
+</ul>
+
+<hr>
+
+<!-- 5 -->
+<h2 id="s5">五、语义打断替代裸切换</h2>
+
+<table>
+  <tr><th>指标</th><th>现状</th><th>改造后</th></tr>
+  <tr>
+    <td>App 切换总次数</td>
+    <td>580 次（裸数字，LLM 易误判）</td>
+    <td><b>移除</b>，替换为语义打断 + 正常联动</td>
+  </tr>
+  <tr>
+    <td>打断定义</td>
+    <td>所有 from_deep_work → to_IM 的切换</td>
+    <td>仅当切换后<b>未在短时间内恢复</b>深度工作时才算打断</td>
+  </tr>
+  <tr>
+    <td>恢复成本</td>
+    <td>固定 8 分钟估算</td>
+    <td>基于实际窗口事件计算真实恢复时长</td>
+  </tr>
+  <tr>
+    <td>Prompt 呈现</td>
+    <td><code>- App 切换总次数：580 次</code></td>
+    <td><code>- 语义打断：5 次 | 正常联动：530 次 | 碎片指数：0.07</code></td>
+  </tr>
+</table>
+
+<h3>语义打断计算逻辑</h3>
+<p>在 <code>report-scheduler.ts</code> 中新增函数 <code>calculateSemanticInterruptions()</code>。</p>
+
+<h4>判断规则</h4>
+<ol>
+  <li>从深度工作 APP 切到 IM/娱乐 APP</li>
+  <li>在该非深度 APP 停留 &gt; 2 分钟（排除快速查看）</li>
+  <li>切回深度工作 APP 后，计算恢复到稳定深度工作的时长</li>
+  <li>如果恢复时长 &gt; 5 分钟，记为一次有效打断</li>
+  <li>利用截屏洞察的 <code>chatContext</code> / <code>browsingContext</code> 推断打断原因</li>
+</ol>
+
+<h4>输出结构</h4>
+<pre>{
+  semanticInterruptions: number;
+  avgRecoveryMinutes: number;
+  fragmentationIndex: number;
+  normalToolSwitches: number;
+  interruptionDetails: Array&lt;{
+    timestamp: number;
+    fromApp: string;
+    toApp: string;
+    recoveryMinutes: number;
+    reason: string; // 从截屏 chatContext/browsingContext 推断
+  }&gt;;
+}</pre>
+
+<hr>
+
+<!-- 6 -->
+<h2 id="s6">六、历史趋势结构化</h2>
+
+<table>
+  <tr><th>方面</th><th>现状</th><th>改造后</th></tr>
+  <tr>
+    <td>数据格式</td>
+    <td>纯文本 narrative 粘贴</td>
+    <td>结构化趋势指标 + narrative 摘要</td>
+  </tr>
+  <tr>
+    <td>趋势分析</td>
+    <td>LLM 自行从文本中提取</td>
+    <td>预计算趋势箭头（↑↓→）和健康线对比</td>
+  </tr>
+  <tr>
+    <td>建议追踪</td>
+    <td>无</td>
+    <td>提取历史建议，检查今日数据是否改善</td>
+  </tr>
+</table>
+
+<h3>趋势数据注入格式</h3>
+<pre>## 近 7 天趋势（结构化）
+
+### 深度产出趋势
+- 深度工作占比：40% → 38% → 42% → 35% → 41% → 39% → 45%（今日 ↑）
+- 最长心流：45min → 60min → 90min → 30min → 75min → 50min → 92min（今日 ↑）
+- Git 产出密度：1.2 → 1.5 → 2.0 → 0.8 → 1.8 → 1.3 → 2.3（今日 ↑）
+
+### 注意力健康趋势
+- 碎片指数：0.06 → 0.08 → 0.04 → 0.09 → 0.05 → 0.07 → 0.07（今日 →）
+- 语义打断次数：4 → 6 → 3 → 7 → 4 → 5 → 5（今日 →）
+
+### AI 协作效能趋势
+- Agent 完成率：80% → 75% → 90% → 60% → 85% → 70% → 62%（今日 ↓）
+- 等待决策时长：15min → 30min → 10min → 60min → 20min → 45min → 45min（今日 →）
+
+### 工作节奏趋势
+- 最长连续工作：90min → 120min → 150min → 80min → 110min → 130min → 135min（今日 →）
+- 午休合规：✅ → ✅ → ❌ → ✅ → ✅ → ✅ → ✅
+
+### 沟通协作质量趋势
+- 沟通效率评分：7 → 6 → 8 → 5 → 7 → 6 → 7（今日 →）
+- 会议产出关联率：60% → 40% → 80% → 30% → 70% → 50% → 65%（今日 ↑）
+
+### 建议追踪
+- 2026-06-14 建议："9:00-11:00 设为免打扰时段"
+  → 今日该时段语义打断 1 次（昨日 3 次）✅ 已改善
+- 2026-06-13 建议："娱乐浏览控制在 20 分钟内"
+  → 今日娱乐浏览 25 分钟 ⚠️ 未达标
+- 2026-06-12 建议："连续工作不超过 2 小时"
+  → 今日最长连续 2h15min ⚠️ 略有超标</pre>
+
+<hr>
+
+<!-- 7 -->
+<h2 id="s7">七、Prompt 结构改造</h2>
+
+<table>
+  <tr><th>旧结构</th><th>新结构</th></tr>
+  <tr>
+    <td>基础数据（裸数字）<br>效率模式分布<br>Top 应用<br>项目分布<br>活动分布<br>Git<br>浏览<br>Agent<br>历史（纯文本）<br>输出格式</td>
+    <td>
+      <b>D1 深度产出分析</b>（含健康线对比）<br>
+      <b>D2 注意力健康分析</b>（语义打断 + 碎片指数）<br>
+      <b>D3 AI 协作效能分析</b><br>
+      <b>D4 工作节奏分析</b><br>
+      <b>D5 沟通协作质量分析</b><br>
+      Agent 任务详情<br>
+      近 7 天趋势（结构化）+ 建议追踪<br>
+      分时段预分析摘要（4 段）<br>
+      输出格式（5 维度分别评分 + 综合 narrative）
+    </td>
+  </tr>
+</table>
+
+<h3>System Prompt 关键改动</h3>
+<pre>你是一个工作效率分析助手。根据用户一天的电脑使用数据，从 5 个维度进行系统性、科学性、公允的分析。
+
+5 个评价维度：
+- D1 深度产出：高杠杆时间的占比与质量
+- D2 注意力健康：注意力碎片化程度，用"语义打断"而非"App 切换次数"衡量
+- D3 AI 协作效能：与 AI Agent 的协作质量
+- D4 工作节奏：作息规律性与劳逸结合
+- D5 沟通协作质量：IM/会议的效率与产出关联
+
+重要原则：
+1. 权重自主判断：不要机械地平均分配关注度，根据今天的数据特征，自主决定哪些维度最值得重点分析
+2. 语义打断优先：永远不要用"App 切换总次数"作为诊断依据，只用"语义打断次数"和"碎片指数"
+3. 数据说话：每个诊断必须有具体数值证据和影响量化
+4. 公允评价：既指出问题，也肯定做得好的地方，避免一味批评
+5. 建议可执行：每条建议必须是明天可以立即执行的具体动作，包含原因和预期效果</pre>
+
+<h3>User Prompt 结构示例</h3>
+<pre>请根据以下工作数据，生成系统性工作日报。
+
+## D1 深度产出分析
+- 深度工作占比：45%（健康线 ≥ 40%）✅
+- 最长心流时段：92 分钟（健康线 ≥ 60 分钟）✅
+- 产出密度：2.3 次有效提交/小时深度工作 ✅
+- 项目专注度：75% 时间在 focus-cat 项目 ✅
+
+## D2 注意力健康分析
+- 语义打断次数：5 次（从深度工作切到钉钉/微信后恢复）⚠️
+- 平均恢复时长：8 分钟
+- 注意力碎片指数：0.07（5×8min/580min，健康线 &lt; 0.05）⚠️
+- 正常工具联动：约 530 次（IDE ↔ 浏览器 ↔ Terminal，不算打断）
+
+## D3 AI 协作效能分析
+- 今日 Agent 任务：8 个，完成 5 个（完成率 62%）⚠️
+- 等待人工决策：2 个任务，平均等待 45 分钟 ⚠️
+- AI 协作时长占比：35%
+- 任务饱和度：0.85
+
+## D4 工作节奏分析
+- 最长连续工作：2h15min（健康线 ≤ 2h）⚠️
+- 午休合规：12:30-13:15 有 45 分钟锁屏 ✅
+- 晚餐合规：18:00-18:40 有 40 分钟锁屏 ✅
+- 工作起止：09:15 ~ 20:00 ✅
+
+## D5 沟通协作质量分析
+- 沟通总时长：65 分钟
+- 有明确主题的沟通占比：70%（基于截屏 chatContext）✅
+- 会议时长：30 分钟，会后有代码产出关联 ✅
+- 沟通对象集中度：主要在 2 个项目群 ✅
+- 从深度工作切到沟通的频率：3 次，平均恢复 6 分钟
+
+## Agent Task 任务详情
+...
+
+## 近 7 天趋势（结构化）
+...
+
+## 分时段预分析摘要
+### 上午前半 (09:00-11:00)
+- 摘要：专注于 focus-cat 项目的截屏分析逻辑开发，心流质量高
+- 关键活动：编码、AI 协作
+- 心流质量：high
+- 打断详情：无
+- 沟通质量：focused
+...
+
+---
+
+请输出 JSON 格式：
+{
+  "narrative": "今日总结（150字以内，含 5 维度一句话评价）",
+  "dimensionScores": {
+    "deepProductivity": { "score": 7, "trend": "↑", "detail": "..." },
+    "attentionHealth": { "score": 5, "trend": "↓", "detail": "..." },
+    "aiCollabEfficiency": { "score": 6, "trend": "→", "detail": "..." },
+    "workPace": { "score": 8, "trend": "↑", "detail": "..." },
+    "communicationQuality": { "score": 7, "trend": "→", "detail": "..." }
+  },
+  "workTimeline": [...],
+  "diagnosis": [...],
+  "structuredSuggestions": [...]
+}
+
+要求：
+1. dimensionScores：每个维度 1-10 分，trend 为 ↑↓→，detail 为一句话说明
+2. workTimeline：按时间顺序列出主要工作段（不超过 8 条）
+3. diagnosis：分析 2-3 个核心问题，必须有数据证据和影响量化
+4. structuredSuggestions：给出 2-3 条明天可立即执行的具体建议
+5. narrative：简洁概括，不要重复 diagnosis 的内容
+6. 所有内容基于数据说话，不要空泛
+7. 权重自主判断：根据今天的数据特征，在 diagnosis 中说明你最关注哪些维度及原因</pre>
+
+<hr>
+
+<h2 id="s8">八、输出格式改造</h2>
+
+<h3>DailyReport 类型扩展</h3>
+<p>在 <code>src/shared/types.ts</code> 中新增类型并扩展 DailyReport 接口。</p>
+
+<pre>// src/shared/types.ts 新增
+
+/** 维度评分 */
+export interface DimensionScore {
+  score: number;       // 1-10
+  trend: '↑' | '↓' | '→';
+  detail: string;      // 一句话说明
+}
+
+/** 时段预分析结果 */
+export interface PeriodPreAnalysis {
+  periodLabel: string;
+  periodSummary: string;
+  keyActivities: string[];
+  flowQuality: 'high' | 'medium' | 'low';
+  interruptionDetail: Array&lt;{
+    from: string;
+    to: string;
+    recoveryMinutes: number;
+    reason: string;
+  }&gt;;
+  projectFocus: string;
+  communicationQuality: 'focused' | 'scattered' | 'idle';
+  productivityScore: number;
+}
+
+// DailyReport 接口扩展
+export interface DailyReport {
+  // ... 现有字段保持不变 ...
+
+  /** 5 维度评分（新增） */
+  dimensionScores?: {
+    deepProductivity: DimensionScore;
+    attentionHealth: DimensionScore;
+    aiCollabEfficiency: DimensionScore;
+    workPace: DimensionScore;
+    communicationQuality: DimensionScore;
+  };
+
+  /** 时段预分析摘要（新增，供前端展示或调试） */
+  periodAnalyses?: PeriodPreAnalysis[];
+}</pre>
+
+<hr>
+
+<h2 id="s9">九、改动文件清单</h2>
+
+<table>
+  <tr><th>文件</th><th>改动类型</th><th>说明</th></tr>
+  <tr><td><code>src/shared/types.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 DimensionScore、PeriodPreAnalysis 类型；扩展 DailyReport</td></tr>
+  <tr><td><code>src/main/ai-service.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 generatePeriodPreAnalysis()；改造 buildDailyReportPrompt()；改造 generateDailyReport() 为两阶段；改造 generateFallbackReport()</td></tr>
+  <tr><td><code>src/main/report-scheduler.ts</code></td><td><span class="tag tag-mod">MOD</span></td><td>新增 calculateSemanticInterruptions()；新增 calculateCommunicationQuality()；新增 calculateTrendMetrics()；新增 splitInsightsByPeriod()；改造 generateReportForRange() 传入新指标</td></tr>
+  <tr><td><code>src/main/database.ts</code></td><td>—</td><td>无需改动，现有查询函数已满足需求</td></tr>
+</table>
+
+<hr>
+
+<h2 id="s10">十、风险与注意事项</h2>
+
+<table>
+  <tr><th>风险点</th><th>应对策略</th></tr>
+  <tr>
+    <td>成本控制</td>
+    <td>4 次 flash 预分析 + 1 次 plus 整合 = 5 次 LLM 调用/天。flash 成本极低，plus 因输入更结构化反而可能减少 token</td>
+  </tr>
+  <tr>
+    <td>降级兼容</td>
+    <td>如果 Stage 1 全部失败，Stage 2 退化为当前的单次分析模式，保证日报一定能生成</td>
+  </tr>
+  <tr>
+    <td>向后兼容</td>
+    <td>dimensionScores 和 periodAnalyses 为可选字段，旧版前端不受影响</td>
+  </tr>
+  <tr>
+    <td>隐私安全</td>
+    <td>沟通协作质量分析仅基于截屏洞察的结构化字段（chatContext.topic），不读取消息内容</td>
+  </tr>
+  <tr>
+    <td>性能影响</td>
+    <td>Stage 1 的 4 次 flash 调用可并行执行，总耗时 &lt; 5 秒，不影响 20:00 定时生成</td>
+  </tr>
+</table>
+
+</div>
+</body>
+</html>

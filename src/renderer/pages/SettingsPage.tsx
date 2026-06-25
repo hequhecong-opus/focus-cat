@@ -10,10 +10,40 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [advisorEnabled, setAdvisorEnabled] = useState(true);
+  const [petLevel, setPetLevel] = useState<1 | 2 | 3 | 4>(2);
+  const [petList, setPetList] = useState<Array<{
+    level: 1 | 2 | 3 | 4;
+    name: string;
+    displayName: string;
+    emoji: string;
+    smashType: string;
+    totalMs: number;
+  }>>([]);
 
   useEffect(() => {
     loadSettings();
+    loadPetSettings();
   }, []);
+
+  const loadPetSettings = async () => {
+    try {
+      const cur = await (window.focusCatApi as any).getPetLevel();
+      if (cur && cur.level) setPetLevel(cur.level);
+      const list = await (window.focusCatApi as any).listPetLevels();
+      if (Array.isArray(list)) setPetList(list);
+    } catch (e) {
+      console.error('[Settings] loadPetSettings failed:', e);
+    }
+  };
+
+  const handleSwitchPetLevel = async (lv: 1 | 2 | 3 | 4) => {
+    try {
+      await (window.focusCatApi as any).setPetLevel(lv);
+      setPetLevel(lv);
+    } catch (e) {
+      console.error('[Settings] setPetLevel failed:', e);
+    }
+  };
 
   const loadSettings = async () => {
     const key = await window.focusCatApi.getApiKey();
@@ -56,6 +86,30 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     const newValue = !advisorEnabled;
     setAdvisorEnabled(newValue);
     await window.focusCatApi.setAdvisorEnabled(newValue);
+  };
+
+  const triggerNotchAlert = async (level: 1 | 2 | 3 | 4) => {
+    try {
+      await window.focusCatApi.invoke('debug:trigger-notch-alert', { level });
+    } catch (e) {
+      console.error('[Debug] trigger-notch-alert failed', e);
+    }
+  };
+
+  const triggerNotchBurst = async () => {
+    try {
+      await window.focusCatApi.invoke('debug:trigger-notch-burst');
+    } catch (e) {
+      console.error('[Debug] trigger-notch-burst failed', e);
+    }
+  };
+
+  const triggerSpiritPet = async () => {
+    try {
+      await (window.focusCatApi as any).triggerSpiritPet();
+    } catch (e) {
+      console.error('[Debug] trigger-spirit-pet failed', e);
+    }
   };
 
   return (
@@ -116,6 +170,95 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             <input type="checkbox" checked={advisorEnabled} onChange={handleToggleAdvisor} />
             <span className="toggle-slider" />
           </label>
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <h3>🐉 灵宠选择</h3>
+        <div className="setting-item">
+          <div>
+            <div className="setting-label">桌面灵宠等级</div>
+            <div className="setting-desc">
+              通知触发时跳出桌面表演暴力动画。等级越高，破坏力越强。<br />
+              快捷键：⌘+⇧+1/2/3/4 切换；⌘+⇧+P 触发当前等级预览
+            </div>
+          </div>
+        </div>
+        <div className="btn-group-inline" style={{ flexWrap: 'wrap', gap: 10, marginTop: 8 }}>
+          {(petList.length > 0 ? petList : [
+            { level: 1 as const, displayName: '小仓鼠', emoji: '🐹', smashType: 'punch', totalMs: 8020 },
+            { level: 2 as const, displayName: '小猫', emoji: '🐱', smashType: 'punch', totalMs: 9420 },
+            { level: 3 as const, displayName: '狮子', emoji: '🦁', smashType: 'roar', totalMs: 10780 },
+            { level: 4 as const, displayName: '喷火飞龙', emoji: '🐉', smashType: 'fireball', totalMs: 12120 },
+          ]).map((p) => {
+            const isActive = petLevel === p.level;
+            const accentMap: Record<1 | 2 | 3 | 4, string> = {
+              1: '#6EE7B7',
+              2: '#FBBF24',
+              3: '#F87171',
+              4: '#C084FC',
+            };
+            const accent = accentMap[p.level as 1 | 2 | 3 | 4];
+            return (
+              <button
+                key={p.level}
+                className="btn-small"
+                onClick={() => handleSwitchPetLevel(p.level as 1 | 2 | 3 | 4)}
+                style={{
+                  borderColor: isActive ? accent : 'rgba(255,255,255,0.15)',
+                  color: isActive ? accent : undefined,
+                  background: isActive ? `${accent}1A` : undefined,
+                  minWidth: 130,
+                  textAlign: 'left',
+                  padding: '8px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  gap: 2,
+                }}
+              >
+                <span style={{ fontSize: 13, fontWeight: 600 }}>
+                  {p.emoji} Lv{p.level} · {p.displayName}
+                </span>
+                <span style={{ fontSize: 11, opacity: 0.7 }}>
+                  {p.smashType === 'punch' && '拳头敲屏'}
+                  {p.smashType === 'roar' && '咆哮震波'}
+                  {p.smashType === 'fireball' && '火球轰炸'}
+                  {' · '}{(p.totalMs / 1000).toFixed(1)}s
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <h3>🐞 Debug · 灵动岛触发</h3>
+        <div className="setting-item">
+          <div>
+            <div className="setting-label">桌面灵宠通知</div>
+            <div className="setting-desc">手动触发猫咪从 notch 跳到桌面，气泡口吐芬芳</div>
+          </div>
+        </div>
+        <div className="btn-group-inline" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <button className="btn-small" onClick={() => triggerNotchAlert(1)}>
+            Level 1 · 信息（绿）
+          </button>
+          <button className="btn-small" onClick={() => triggerNotchAlert(2)} style={{ borderColor: '#FBBF24', color: '#FBBF24' }}>
+            Level 2 · 提醒（黄）
+          </button>
+          <button className="btn-small" onClick={() => triggerNotchAlert(3)} style={{ borderColor: '#F87171', color: '#F87171' }}>
+            Level 3 · 警告（红）
+          </button>
+          <button className="btn-small" onClick={() => triggerNotchAlert(4)} style={{ borderColor: '#C084FC', color: '#C084FC' }}>
+            Level 4 · 严重（紫）
+          </button>
+          <button className="btn-small" onClick={triggerNotchBurst}>
+            🚀 连发 3 条（测队列）
+          </button>
+          <button className="btn-small" onClick={triggerSpiritPet} style={{ borderColor: '#C084FC', color: '#C084FC' }}>
+            🐲 灵宠变身
+          </button>
         </div>
       </div>
 

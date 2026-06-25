@@ -1,12 +1,19 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, Notification, screen } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, screen, globalShortcut, ipcMain, nativeTheme } from 'electron';
 import path from 'path';
+import fs from 'fs';
 import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 import { FridayBridge } from './friday-bridge';
+import { createFridayNotifyServer } from './friday-notify-server';
 import { registerIpcHandlers } from './ipc-handlers';
 import { getApiKey } from './ai-service';
-import { getDatabase, closeDatabase } from './database';
+import { getDatabase, closeDatabase, insertFridayNotification, listFridayNotifications, getUnreadNotificationCount, markNotificationsRead, clearNotifications, NotificationRecord } from './database';
+import type { NotifyRequestContext, NotifyHandleResult } from './friday-notify-server';
 import { CatAlert, FlowState } from '../shared/types';
+import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } from '../shared/pet-spec';
+import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
+import { classifyCatAlert, NotificationCategory } from '../shared/notification-spec';
+import { loadSpiritPetScripts, loadGLTFLoaderBundle, loadSpiritModelData, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
 
 // 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
 process.stdout.on('error', (err: NodeJS.ErrnoException) => {
@@ -20,9 +27,45 @@ process.stderr.on('error', (err: NodeJS.ErrnoException) => {
 
 let tray: Tray | null = null;
 let mainWindow: BrowserWindow | null = null;
+let notchWindow: BrowserWindow | null = null;
+let notchExpandTimer: ReturnType<typeof setTimeout> | null = null;
+let notchAlertQueue: CatAlert[] = [];
 let collector: Collector | null = null;
 let reportScheduler: ReportScheduler | null = null;
 let currentPage: string = 'dashboard';
+
+// ============================================================
+// 灵宠等级（Pet Level）—— 1=仓鼠 / 2=猫(默认) / 3=狮子 / 4=飞龙
+// 持久化到 userData/pet-level.json，跨 app 重启保持
+// ============================================================
+let currentPetLevel: PetLevel = DEFAULT_PET_LEVEL;
+
+function getPetLevelFile(): string {
+  return path.join(app.getPath('userData'), 'pet-level.json');
+}
+
+function loadPetLevel(): PetLevel {
+  try {
+    const raw = fs.readFileSync(getPetLevelFile(), 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (isValidPetLevel(parsed.level)) return parsed.level as PetLevel;
+  } catch {
+    /* 首次运行/文件不存在/解析失败，回落默认 */
+  }
+  return DEFAULT_PET_LEVEL;
+}
+
+function savePetLevel(level: PetLevel): void {
+  try {
+    fs.writeFileSync(
+      getPetLevelFile(),
+      JSON.stringify({ level, savedAt: Date.now() }, null, 2),
+      'utf-8'
+    );
+  } catch (err) {
+    console.error('[PetLevel] save failed:', err);
+  }
+}
 
 // 猫咪状态图标（用 emoji 文字替代图片资源）
 const CAT_ICONS: Record<FlowState, string> = {
@@ -37,21 +80,23 @@ app.whenReady().then(async () => {
   // 初始化数据库
   getDatabase();
 
+  // 读取持久化的灵宠等级（首次启动 = DEFAULT_PET_LEVEL = 2 cat 向后兼容）
+  currentPetLevel = loadPetLevel();
+  console.log(`[PetLevel] loaded: Lv${currentPetLevel} (${getPetSpec(currentPetLevel).displayName})`);
+
   // 初始化 FridayBridge
-  const fridayPassword = process.env.FRIDAY_SERVER_PASSWORD || '';
   const fridayServerUrl = 'http://localhost:8090';
   const fridayEnabled = process.env.FRIDAY_BRIDGE_ENABLED !== 'false';
 
   let fridayBridge: FridayBridge | undefined;
-  if (fridayEnabled && fridayPassword) {
+  if (fridayEnabled) {
     fridayBridge = new FridayBridge({
       serverUrl: fridayServerUrl,
-      password: fridayPassword,
       enabled: fridayEnabled,
     });
     console.log('[FridayBridge] Initialized');
   } else {
-    console.log('[FridayBridge] Disabled or no password configured');
+    console.log('[FridayBridge] Disabled');
   }
 
   // 初始化采集器
@@ -61,11 +106,105 @@ app.whenReady().then(async () => {
   // 注册 IPC
   registerIpcHandlers(collector, reportScheduler);
 
+  // Debug IPC：在设置页可一键触发灵动岛桌面灵宠通知
+  ipcMain.handle('debug:trigger-notch-alert', (_e, payload?: { level?: number; emoji?: string; message?: string }) => {
+    const presets: Record<number, { emoji: string; message: string }> = {
+      1: { emoji: '📊', message: '日报已生成，点击托盘查看' },
+      2: { emoji: '🐱', message: '你已经连续工作 45 分钟了喵~ 站起来活动一下吧！' },
+      3: { emoji: '🙀', message: '专注度急剧下降！要不要去倒杯水休息一下？' },
+      4: { emoji: '😾', message: '已连续疲劳工作 2 小时！必须休息了喵！' },
+    };
+    const level = (payload?.level ?? 2) as 1 | 2 | 3 | 4;
+    const preset = presets[level] || presets[2];
+    expandNotchWithAlert({
+      level,
+      emoji: payload?.emoji || preset.emoji,
+      message: payload?.message || preset.message,
+      timestamp: Date.now(),
+    });
+    return { ok: true };
+  });
+
+  ipcMain.handle('debug:trigger-notch-burst', () => {
+    expandNotchWithAlert({ level: 1, emoji: '📊', message: '第 1 条：日报已生成', timestamp: Date.now() });
+    expandNotchWithAlert({ level: 2, emoji: '🐱', message: '第 2 条：休息一下吧', timestamp: Date.now() });
+    expandNotchWithAlert({ level: 3, emoji: '🙀', message: '第 3 条：专注度下降', timestamp: Date.now() });
+    return { ok: true, queued: 3 };
+  });
+
+  // Debug IPC：一键触发灵宠变身（测试用）
+  ipcMain.handle('debug:trigger-spirit-pet', () => {
+    triggerSpiritPet({ level: 3, emoji: '🐱', message: '灵宠变身测试', timestamp: Date.now() });
+    return { ok: true, level: currentPetLevel };
+  });
+
+  // ========== 灵宠等级 IPC ==========
+  ipcMain.handle('pet:get-level', () => {
+    return { level: currentPetLevel, spec: getPetSpec(currentPetLevel) };
+  });
+
+  ipcMain.handle('pet:set-level', (_e, payload: { level: number }) => {
+    const newLevel = payload?.level;
+    if (!isValidPetLevel(newLevel)) {
+      return { ok: false, error: 'invalid level: ' + String(newLevel) };
+    }
+    setPetLevel(newLevel);
+    return { ok: true, level: newLevel };
+  });
+
+  ipcMain.handle('pet:list-all', () => {
+    // 列出所有 4 档（用于 SettingsPage 渲染选择 UI）
+    return [1, 2, 3, 4].map(lv => {
+      const s = getPetSpec(lv as PetLevel);
+      return {
+        level: s.level,
+        name: s.name,
+        displayName: s.displayName,
+        emoji: s.emoji,
+        smashType: s.signature.smashType,
+        totalMs: s.timeline.crouch + s.timeline.fall + s.timeline.smash + s.timeline.shatter + s.timeline.bubble + s.timeline.return,
+      };
+    });
+  });
+
+  // ========== 灵宠变身 IPC ==========
+  ipcMain.handle('pet:trigger-spirit', () => {
+    triggerSpiritPet({ level: 3, emoji: '🐱', message: '灵宠召唤', timestamp: Date.now() });
+    return { ok: true, level: currentPetLevel, spiritName: getSpiritPetSpec(currentPetLevel).spiritName };
+  });
+
+  // ========== Friday 通知历史 / 未读 IPC ==========
+  ipcMain.handle('notifications:list', (_e, opts?: { limit?: number; offset?: number; onlyUnread?: boolean }) => {
+    return listFridayNotifications(opts ?? {});
+  });
+  ipcMain.handle('notifications:unread-count', () => {
+    return getUnreadNotificationCount();
+  });
+  ipcMain.handle('notifications:mark-read', (_e, payload?: { id?: number; all?: boolean }) => {
+    const updated = markNotificationsRead(payload ?? {});
+    if (updated > 0) notifyRendererUnreadUpdated();
+    return { updated };
+  });
+  ipcMain.handle('notifications:clear', (_e, payload?: { onlyRead?: boolean }) => {
+    const deleted = clearNotifications(payload ?? {});
+    notifyRendererUnreadUpdated();
+    return { deleted };
+  });
+
   // 创建系统托盘
   createTray();
 
   // 启动采集
   await collector.start();
+
+  // 创建 notch 常驻窗口（灵动岛猫咪）
+  createNotchWindow();
+
+  // Friday 反向通知通道：让星期五能调用专注喵灵动岛/灵宠通知（localhost 无鉴权）
+  createFridayNotifyServer({
+    port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
+    onNotify: handleFridayNotification,
+  });
 
   // 设置猫咪提示处理
   collector.setAlertHandler((alert) => {
@@ -81,6 +220,9 @@ app.whenReady().then(async () => {
   // 注入 AgentTask 监控器到日报调度器
   reportScheduler.setTaskMonitor(collector.getTaskMonitor());
 
+  // 注入 ReportScheduler 到 Collector（转发 idle 信号）
+  collector.setReportScheduler(reportScheduler);
+
   // 启动日报调度
   reportScheduler.start((date) => {
     showNotification('日报已更新 📊', `${date} 的工作日报已更新喵~`);
@@ -91,7 +233,100 @@ app.whenReady().then(async () => {
   if (!apiKey) {
     createMainWindow('setup');
   }
+
+  // 全局快捷键已暂时禁用（与系统/其他应用快捷键冲突）
+  // globalShortcut.register('CommandOrControl+Shift+F', () => {
+  //   if (notchWindow && !notchWindow.isDestroyed()) {
+  //     notchWindow.webContents.executeJavaScript(`
+  //       (function() {
+  //         const island = document.getElementById('island');
+  //         if (island && island.dataset.state === 'panel') {
+  //           collapse();
+  //         } else {
+  //           showPanel();
+  //         }
+  //       })()
+  //     `).catch(() => {});
+  //   }
+  // });
+
+  // ========== 灵宠等级切换全局快捷键 ==========
+  // ⌘+⇧+1/2/3/4 = 切到对应等级；⌘+⇧+P = 用当前等级触发一次预览动画
+  ([1, 2, 3, 4] as PetLevel[]).forEach((lv) => {
+    const accel = `CommandOrControl+Shift+${lv}`;
+    const ok = globalShortcut.register(accel, () => {
+      console.log(`[GlobalShortcut] ${accel} → setPetLevel(${lv})`);
+      setPetLevel(lv);
+      // 切换后等 250ms 让 notchWindow 重建好，再触发一条预览
+      setTimeout(() => {
+        const spec = getPetSpec(lv);
+        expandNotchWithAlert({
+          level: 2,
+          emoji: spec.emoji,
+          message: `已切到 ${spec.displayName}（Lv${lv}）— 预览暴力动画`,
+          timestamp: Date.now(),
+        });
+      }, 350);
+    });
+    if (!ok) {
+      console.warn(`[GlobalShortcut] register failed: ${accel}（可能与其他 app 冲突，可在设置面板中切换）`);
+    }
+  });
+
+  const okPreview = globalShortcut.register('CommandOrControl+Shift+P', () => {
+    const spec = getPetSpec(currentPetLevel);
+    expandNotchWithAlert({
+      level: 2,
+      emoji: spec.emoji,
+      message: '',
+      timestamp: Date.now(),
+    });
+  });
+  if (!okPreview) {
+    console.warn('[GlobalShortcut] CmdOrCtrl+Shift+P preview register failed');
+  }
+
+  // ===== 主题跟随系统：监听 nativeTheme 变化 =====
+  setupThemeFollowing();
 });
+
+// ============================================
+// 主题跟随系统外观
+// ============================================
+
+function setupThemeFollowing(): void {
+  // 广播主题到所有窗口
+  function broadcastTheme(): void {
+    const isDark = nativeTheme.shouldUseDarkColors;
+
+    // 通知主窗口（通过 IPC channel）
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('theme:changed', isDark);
+      // 同步更新 mainWindow 背景色防闪烁
+      mainWindow.setBackgroundColor(isDark ? '#0D0D0F' : '#FFFFFF');
+    }
+
+    // 通知 notch 窗口（通过 executeJavaScript）
+    if (notchWindow && !notchWindow.isDestroyed()) {
+      notchWindow.webContents.executeJavaScript(
+        `window.setTheme && window.setTheme(${isDark})`
+      ).catch(() => {});
+    }
+  }
+
+  // 初次应用
+  broadcastTheme();
+
+  // 监听系统外观变化
+  nativeTheme.on('updated', () => {
+    broadcastTheme();
+  });
+
+  // IPC: renderer 查询当前主题
+  ipcMain.handle('theme:get', () => {
+    return nativeTheme.shouldUseDarkColors;
+  });
+}
 
 function createTray(): void {
   // 使用 16x16 的空白图作为基础，通过 title 显示 emoji
@@ -228,7 +463,7 @@ function createMainWindow(page: string): void {
     skipTaskbar: false,
     alwaysOnTop: false,
     transparent: false,
-    backgroundColor: '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0D0D0F' : '#FFFFFF',
     title: '专注喵',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -245,6 +480,8 @@ function createMainWindow(page: string): void {
 
   mainWindow.webContents.on('did-finish-load', () => {
     mainWindow?.webContents.send('navigate', page);
+    // 初始化主题
+    mainWindow?.webContents.send('theme:changed', nativeTheme.shouldUseDarkColors);
   });
 
   mainWindow.on('blur', () => {
@@ -260,22 +497,766 @@ function createMainWindow(page: string): void {
   });
 }
 
-function showCatNotification(alert: CatAlert): void {
-  if (!Notification.isSupported()) return;
+// ============================================
+// Friday 通知：持久化 + 实时显示（叠加非替换）
+// 设计见 artifacts/design.md §4
+// ============================================
 
-  const notification = new Notification({
-    title: `专注喵 ${alert.emoji}`,
-    body: alert.message,
-    silent: alert.level <= 2,
-    timeoutType: alert.level <= 2 ? 'default' : 'never',
+/**
+ * 处理 friday 下发的通知：先落库（SQLite），再走原实时显示流。
+ * 顺序：持久化在前（同步快、WAL），显示在后（异步动画）。
+ * - insert 失败（如库损坏）catch 吞错，继续显示——持久化失败不降级实时显示。
+ * - 落库返回 { id, stored } 透传给 server 写入响应体（friday 可判重）。
+ */
+function handleFridayNotification(
+  alert: CatAlert,
+  ctx: NotifyRequestContext,
+): NotifyHandleResult {
+  let result: NotifyHandleResult = {};
+  try {
+    result = insertFridayNotification(alert, {
+      source: 'friday',
+      ext_id: ctx.ext_id ?? null,
+      title: ctx.title ?? null,
+      ttl_ms: ctx.ttl_ms ?? null,
+    });
+    if (result.stored) {
+      // 仅真正新增时推未读角标刷新（去重命中不重复推）
+      notifyRendererUnreadUpdated();
+    }
+  } catch (e) {
+    console.warn('[FridayNotify] persist failed (display continues):', e instanceof Error ? e.message : String(e));
+  }
+
+  // 实时显示流零改动（灵动岛下拉 / 灵宠飞入）
+  showCatNotification(alert);
+  return result;
+}
+
+/** 向主窗口渲染进程推送未读角标刷新（无需轮询） */
+function notifyRendererUnreadUpdated(): void {
+  try {
+    const count = getUnreadNotificationCount();
+    mainWindow?.webContents?.send('notifications:unread-updated', count);
+  } catch {
+    // mainWindow 未就绪 / 已销毁时静默忽略
+  }
+}
+
+function showCatNotification(alert: CatAlert): void {
+  // 通知双模式路由：按分类决定走灵动岛下拉（normal）还是灵宠飞入（spirit）
+  const category: NotificationCategory = classifyCatAlert(alert);
+  if (category === 'spirit') {
+    // 灵宠通知：3D 猫从屏幕底部飞入中央 + 口吐气泡显示通知内容
+    triggerSpiritPet(alert);
+  } else {
+    // 普通通知：灵动岛下拉放大模式（此路径完全不受灵宠影响）
+    expandNotchWithAlert(alert);
+  }
+}
+
+// ============================================
+// Notch 灵动岛常驻窗口
+// ============================================
+
+/** 获取 notch 区域尺寸（逻辑像素） */
+function getNotchDimensions(): { x: number; y: number; width: number; height: number; hasNotch: boolean } {
+  const display = screen.getPrimaryDisplay();
+  const { width: fullWidth } = display.size;
+
+  // workArea.y = 菜单栏高度（不含 Dock），即 notch 区域高度
+  const menuBarHeight = display.workArea.y;
+
+  // 判断是否有 notch：
+  // - notch Mac 菜单栏高度在各种缩放下约 24-38pt
+  // - 非 notch Mac 通常为 22-25pt（但某些缩放下也可能接近 24）
+  // - 最可靠方式：M1/M2 Pro 以上内建显示器 + 菜单栏高度 > 0 即视为有 notch
+  const hasNotch = menuBarHeight >= 24;
+
+  // notch 宽度：窗口取最大展开宽度（20%），内部 CSS 控制 idle/expanded 切换
+  const notchWidth = hasNotch ? Math.round(fullWidth * 0.20) : 200;
+  // notch 高度 = 菜单栏高度（notch 和菜单栏等高）
+  const notchHeight = hasNotch ? menuBarHeight : 32;
+
+  // 居中
+  const x = Math.round((fullWidth - notchWidth) / 2);
+
+  return { x, y: 0, width: notchWidth, height: notchHeight, hasNotch };
+}
+
+/** 创建 notch 常驻窗口（app 启动时调用，singleton）— 全屏覆盖以承载桌面灵宠 */
+function createNotchWindow(): void {
+  if (notchWindow && !notchWindow.isDestroyed()) {
+    return; // singleton
+  }
+
+  const display = screen.getPrimaryDisplay();
+  const { width: screenW, height: screenH } = display.size;
+  const { x: notchX, width: notchW, height: notchH, hasNotch } = getNotchDimensions();
+
+  console.log(`[NotchWindow] Creating fullscreen: ${screenW}x${screenH}, notch=${notchW}x${notchH}@${notchX}, hasNotch=${hasNotch}`);
+
+  notchWindow = new BrowserWindow({
+    x: 0,
+    y: 0,
+    width: screenW,
+    height: screenH,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    hasShadow: false,
+    roundedCorners: false,
+    type: 'panel',
+    backgroundColor: '#00000000',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   });
 
-  notification.show();
+  // 最高窗口层级，覆盖菜单栏/notch 区域
+  notchWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+
+  // 全屏覆盖（含 notch 区域 y=0）
+  notchWindow.setBounds({ x: 0, y: 0, width: screenW, height: screenH });
+
+  // 所有工作区可见
+  notchWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+
+  // 点击穿透：全屏窗口必须严格透传，否则会吃掉所有桌面点击
+  notchWindow.setIgnoreMouseEvents(true, { forward: true });
+
+  // 加载静默态 HTML（纯灵动岛：黑框 + 通知文字，无物理引擎）
+  // Three.js + GSAP 在 did-finish-load 后延迟注入（灵宠变身路径需要）
+  const idleHtml = buildNotchIdleHtml(notchW, notchH, screenW, screenH, notchX);
+  notchWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(idleHtml)}`);
+
+  // 捕获 notchWindow 渲染进程的 console 输出（调试用）
+  notchWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    const prefix = level === 2 ? '[NotchConsole:ERROR]' : level === 1 ? '[NotchConsole:WARN]' : '[NotchConsole]';
+    console.log(`${prefix} ${message} (line ${line}, ${sourceId})`);
+  });
+
+  // 页面加载完成后：应用主题 + 注入 Three.js/GSAP（灵宠变身需要，不含 pet3D 渲染器）
+  notchWindow.webContents.on('did-finish-load', () => {
+    const isDark = nativeTheme.shouldUseDarkColors;
+    notchWindow?.webContents.executeJavaScript(
+      `window.setTheme && window.setTheme(${isDark})`
+    ).catch(() => {});
+
+    // 延迟注入 Three.js + GSAP + GLTFLoader（不阻塞首屏渲染，灵宠变身触发前完成即可）
+    const { threeScript, gsapScript } = loadSpiritPetScripts();
+    const gltfBundle = loadGLTFLoaderBundle();
+    if (threeScript && gsapScript) {
+      notchWindow?.webContents.executeJavaScript(threeScript).then(() => {
+        if (gltfBundle) {
+          notchWindow?.webContents.executeJavaScript(gltfBundle).then(() => {
+            return notchWindow?.webContents.executeJavaScript(
+              `JSON.stringify({ hasGLTF: !!window.THREE.GLTFLoader, hasMeshopt: !!window.THREE.MeshoptDecoder })`
+            );
+          }).then((result) => {
+            console.log('[NotchWindow] GLTFLoader status:', result);
+          }).catch((err) => {
+            console.error('[NotchWindow] GLTFLoader injection failed:', err);
+          });
+        }
+      }).catch((err) => {
+        console.error('[NotchWindow] Three.js injection failed:', err);
+      });
+      notchWindow?.webContents.executeJavaScript(gsapScript + '\nvoid 0;').catch((err) => {
+        console.error('[NotchWindow] GSAP injection failed:', err);
+      });
+      console.log('[NotchWindow] Three.js + GSAP + GLTFLoader injected via executeJavaScript');
+    }
+  });
+
+  notchWindow.on('closed', () => {
+    notchWindow = null;
+  });
+}
+
+/** 全屏覆盖 HTML：notch 内灵动岛（idle / focus / alert 三态） — 纯黑框通知，无物理引擎 */
+function buildNotchIdleHtml(
+  notchWidth: number,
+  notchHeight: number,
+  screenW: number,
+  screenH: number,
+  notchX: number,
+): string {
+  const idleWidth = Math.round(notchWidth * 0.48);
+  const idleRadius = Math.round(notchHeight * 0.44);
+  const catSize = Math.min(Math.round(notchHeight * 0.58), 20);
+  const ringSize = Math.round(notchHeight * 0.72);
+  const notchCenterX = notchX + notchWidth / 2;
+  // alert 展开尺寸 — notch 以下至少 36px 可视区
+  const alertWidth = Math.min(Math.round(screenW * 0.28), 380);
+  const alertHeight = Math.round(notchHeight * 2.8);
+
+  return `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8">
+<style>
+:root {
+  --brand: #6EE7B7;
+  --brand-dim: rgba(110,231,183,0.4);
+  --brand-glow: rgba(110,231,183,0.6);
+  --ring-green: #34D399;
+  --ring-bg: rgba(255,255,255,0.08);
+  --text-primary: rgba(255,255,255,0.92);
+  --text-dim: rgba(255,255,255,0.45);
+  --text-mono: 'SF Mono', 'Menlo', 'Monaco', monospace;
+  --font-system: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, sans-serif;
+  --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  --idle-w: ${idleWidth}px;
+  --idle-h: 20px;
+  --idle-r: ${idleRadius}px;
+  --notch-cx: ${notchCenterX}px;
+  --notch-h: ${notchHeight}px;
+  --alert-w: ${alertWidth}px;
+  --alert-h: ${alertHeight}px;
+}
+html.theme-light {
+  --brand-dim: rgba(52, 211, 153, 0.5);
+  --brand-glow: rgba(52, 211, 153, 0.7);
+  --text-dim: rgba(255, 255, 255, 0.6);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: ${screenW}px;
+  height: ${screenH}px;
+  background: transparent !important;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+  font-family: var(--font-system);
+  pointer-events: none;
+}
+
+/* ===== ISLAND CONTAINER ===== */
+.island {
+  position: absolute;
+  top: 0;
+  left: var(--notch-cx);
+  transform: translateX(-50%);
+  width: var(--idle-w);
+  height: var(--idle-h);
+  background: #000000;
+  border-radius: 0 0 var(--idle-r) var(--idle-r);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition:
+    width 0.5s var(--ease-spring),
+    height 0.5s var(--ease-spring),
+    border-radius 0.5s var(--ease-spring),
+    opacity 0.3s ease-out;
+  will-change: width, height, opacity;
+}
+.island.state-focus {
+  width: calc(var(--idle-w) + 28px);
+}
+.island.state-alert {
+  width: var(--alert-w);
+  height: var(--alert-h);
+  border-radius: 0 0 22px 22px;
+}
+
+/* ===== CSS CAT CHARACTER ===== */
+.cat {
+  position: relative;
+  width: ${catSize}px;
+  height: ${catSize}px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: catBreathe 3s ease-in-out infinite;
+  transition: transform 0.4s var(--ease-spring), opacity 0.3s;
+  flex-shrink: 0;
+}
+.cat-head {
+  position: relative;
+  width: ${Math.round(catSize * 0.7)}px;
+  height: ${Math.round(catSize * 0.55)}px;
+  background: var(--brand);
+  border-radius: 50% 50% 45% 45%;
+  box-shadow: 0 0 ${Math.round(catSize * 0.3)}px var(--brand-dim);
+}
+.cat-ear {
+  position: absolute;
+  top: -${Math.round(catSize * 0.2)}px;
+  width: 0; height: 0;
+  border-left: ${Math.round(catSize * 0.12)}px solid transparent;
+  border-right: ${Math.round(catSize * 0.12)}px solid transparent;
+  border-bottom: ${Math.round(catSize * 0.22)}px solid var(--brand);
+  transition: transform 0.35s var(--ease-spring);
+}
+.cat-ear.left { left: ${Math.round(catSize * 0.04)}px; transform: rotate(-8deg); }
+.cat-ear.right { right: ${Math.round(catSize * 0.04)}px; transform: rotate(8deg); }
+.cat.alert .cat-ear.left { transform: rotate(-18deg) translateY(-2px); }
+.cat.alert .cat-ear.right { transform: rotate(18deg) translateY(-2px); }
+.cat-eyes {
+  position: absolute;
+  top: 45%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  gap: ${Math.round(catSize * 0.14)}px;
+}
+.cat-eye {
+  width: ${Math.max(Math.round(catSize * 0.1), 2)}px;
+  height: ${Math.max(Math.round(catSize * 0.1), 2)}px;
+  background: #000;
+  border-radius: 50%;
+  animation: catBlink 4s ease-in-out infinite;
+}
+.cat-eye:nth-child(2) { animation-delay: 0.1s; }
+.cat-nose {
+  position: absolute;
+  bottom: ${Math.round(catSize * 0.1)}px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0; height: 0;
+  border-left: ${Math.max(Math.round(catSize * 0.04), 1)}px solid transparent;
+  border-right: ${Math.max(Math.round(catSize * 0.04), 1)}px solid transparent;
+  border-top: ${Math.max(Math.round(catSize * 0.05), 2)}px solid #065F46;
+}
+.cat.sleepy .cat-eye {
+  height: ${Math.max(Math.round(catSize * 0.03), 1)}px;
+  animation: none;
+}
+.cat.happy .cat-head {
+  box-shadow: 0 0 ${Math.round(catSize * 0.5)}px var(--brand-glow);
+}
+
+/* ===== IDLE LAYER ===== */
+.layer-idle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  opacity: 1;
+  transition: opacity 0.15s ease-out;
+  position: absolute;
+  inset: 0;
+}
+.idle-stats {
+  font-family: var(--text-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  text-shadow: 0 0 6px var(--brand-dim);
+}
+
+/* ===== FOCUS LAYER ===== */
+.layer-focus {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease-out 0.15s;
+  position: absolute;
+  inset: 0;
+  padding: 0 10px;
+}
+.focus-ring-wrap {
+  position: relative;
+  width: ${ringSize}px;
+  height: ${ringSize}px;
+  flex-shrink: 0;
+}
+.focus-ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.focus-ring-bg {
+  fill: none;
+  stroke: var(--ring-bg);
+  stroke-width: 2.5;
+}
+.focus-ring-progress {
+  fill: none;
+  stroke: var(--ring-green);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1s linear;
+  filter: drop-shadow(0 0 3px var(--brand-glow));
+}
+.focus-timer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--text-mono);
+  font-size: ${Math.max(Math.round(ringSize * 0.3), 8)}px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.5px;
+}
+.focus-cat-wrap {
+  display: flex;
+  align-items: center;
+}
+
+/* ===== ALERT LAYER ===== */
+.layer-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease-out;
+  position: absolute;
+  inset: 0;
+  padding: var(--notch-h) 18px 6px;
+}
+.layer-alert.visible {
+  opacity: 1;
+}
+.alert-emoji {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+.alert-message {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.alert-level {
+  position: absolute;
+  bottom: 0;
+  left: 18px;
+  right: 18px;
+  height: 2px;
+  border-radius: 1px;
+  opacity: 0.7;
+}
+.alert-level.level-1 { background: var(--brand); }
+.alert-level.level-2 { background: #FBBF24; }
+.alert-level.level-3 { background: #F87171; }
+.alert-level.level-4 { background: #C084FC; }
+
+/* ===== STATE VISIBILITY SWITCHING ===== */
+.island[data-state="idle"] .layer-idle { opacity: 1; pointer-events: auto; }
+.island[data-state="idle"] .layer-focus { opacity: 0; pointer-events: none; }
+.island[data-state="idle"] .layer-alert { opacity: 0; pointer-events: none; }
+
+.island[data-state="focus"] .layer-focus { opacity: 1; pointer-events: auto; }
+.island[data-state="focus"] .layer-idle { opacity: 0; pointer-events: none; }
+.island[data-state="focus"] .layer-alert { opacity: 0; pointer-events: none; }
+
+.island[data-state="alert"] .layer-alert { opacity: 1; pointer-events: auto; }
+.island[data-state="alert"] .layer-idle { opacity: 0; pointer-events: none; }
+.island[data-state="alert"] .layer-focus { opacity: 0; pointer-events: none; }
+
+/* ===== ANIMATIONS ===== */
+@keyframes catBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.03); }
+}
+@keyframes catBlink {
+  0%, 90%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.1); }
+}
+</style>
+</head>
+<body>
+
+<!-- Notch 灵动岛（idle / focus / alert 三态） -->
+<div class="island" id="island" data-state="idle">
+
+  <!-- IDLE LAYER -->
+  <div class="layer-idle">
+    <div class="cat" id="catIdle">
+      <div class="cat-head">
+        <div class="cat-ear left"></div>
+        <div class="cat-ear right"></div>
+        <div class="cat-eyes">
+          <div class="cat-eye"></div>
+          <div class="cat-eye"></div>
+        </div>
+        <div class="cat-nose"></div>
+      </div>
+    </div>
+    <span class="idle-stats" id="idleStats"></span>
+  </div>
+
+  <!-- FOCUS LAYER -->
+  <div class="layer-focus">
+    <div class="focus-cat-wrap">
+      <div class="cat alert" id="catFocus">
+        <div class="cat-head">
+          <div class="cat-ear left"></div>
+          <div class="cat-ear right"></div>
+          <div class="cat-eyes">
+            <div class="cat-eye"></div>
+            <div class="cat-eye"></div>
+          </div>
+          <div class="cat-nose"></div>
+        </div>
+      </div>
+    </div>
+    <div class="focus-ring-wrap">
+      <svg class="focus-ring-svg" viewBox="0 0 36 36">
+        <circle class="focus-ring-bg" cx="18" cy="18" r="15.5"/>
+        <circle class="focus-ring-progress" id="focusRing" cx="18" cy="18" r="15.5"
+          stroke-dasharray="97.389" stroke-dashoffset="0"/>
+      </svg>
+      <div class="focus-timer" id="focusTimer">25:00</div>
+    </div>
+  </div>
+
+  <!-- ALERT LAYER (通知内容展示) -->
+  <div class="layer-alert" id="alertLayer">
+    <span class="alert-emoji" id="alertEmoji">🐱</span>
+    <span class="alert-message" id="alertMessage"></span>
+    <div class="alert-level" id="alertLevel"></div>
+  </div>
+
+</div>
+
+<script>
+(function() {
+  'use strict';
+
+  var island = document.getElementById('island');
+  var alertEmoji = document.getElementById('alertEmoji');
+  var alertMessage = document.getElementById('alertMessage');
+  var alertLevel = document.getElementById('alertLevel');
+
+  var CIRCUMFERENCE = 2 * Math.PI * 15.5;
+
+  var currentState = 'idle';
+  var alertTimer = null;
+
+  function setIslandState(state) {
+    island.classList.remove('state-focus', 'state-alert');
+    if (state === 'focus') island.classList.add('state-focus');
+    if (state === 'alert') island.classList.add('state-alert');
+    island.setAttribute('data-state', state);
+    currentState = state;
+  }
+
+  // ===== Public API =====
+  window.setCatState = function(catState) {
+    var cats = document.querySelectorAll('.cat');
+    cats.forEach(function(cat) {
+      cat.classList.remove('alert', 'happy', 'sleepy');
+      if (catState === 'focus' || catState === 'alert') cat.classList.add('alert');
+      else if (catState === 'happy') cat.classList.add('happy');
+      else if (catState === 'sleepy') cat.classList.add('sleepy');
+    });
+  };
+
+  window.updateFocusTimer = function(remaining, total, elapsedToday) {
+    if (currentState !== 'focus' && currentState !== 'alert') {
+      setIslandState('focus');
+    }
+    var mins = Math.floor(remaining / 60);
+    var secs = remaining % 60;
+    document.getElementById('focusTimer').textContent =
+      String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+    var progress = total > 0 ? (total - remaining) / total : 0;
+    var offset = CIRCUMFERENCE * (1 - progress);
+    document.getElementById('focusRing').style.strokeDashoffset = offset.toFixed(2);
+    if (elapsedToday) {
+      document.getElementById('idleStats').textContent = elapsedToday;
+    }
+    window.setCatState('focus');
+  };
+
+  // 通知展示：展开黑框显示通知内容，定时收回
+  window.showAlert = function(emoji, message, level) {
+    level = level || 2;
+    if (alertTimer) { clearTimeout(alertTimer); alertTimer = null; }
+
+    alertEmoji.textContent = emoji || '🐱';
+    alertMessage.textContent = message || '';
+    alertLevel.className = 'alert-level level-' + level;
+
+    setIslandState('alert');
+
+    alertTimer = setTimeout(function() {
+      alertTimer = null;
+      setIslandState('idle');
+    }, 4500);
+  };
+
+  window.expand = function(emoji, message) {
+    window.showAlert(emoji, message, 2);
+  };
+  window.showPanel = function() { /* deprecated */ };
+  window.collapse = function() {
+    if (alertTimer) { clearTimeout(alertTimer); alertTimer = null; }
+    setIslandState('idle');
+  };
+
+  window.updateStats = function(focusTime) {
+    document.getElementById('idleStats').textContent = focusTime;
+  };
+
+  // Initialize
+  document.getElementById('focusRing').style.strokeDasharray = CIRCUMFERENCE.toFixed(2);
+  document.getElementById('focusRing').style.strokeDashoffset = '0';
+
+  // Theme API
+  window.setTheme = function(isDark) {
+    if (isDark) {
+      document.documentElement.classList.remove('theme-light');
+    } else {
+      document.documentElement.classList.add('theme-light');
+    }
+  };
+})();
+</script>
+</body>
+</html>`;
+}
+
+/** 灵动岛通知展开时长（alert 4.5s 展示 + 200ms 缓冲） */
+const ALERT_DISPLAY_MS = 4700;
+
+/** 灵动岛通知：展开黑框显示通知内容，定时收回 */
+function expandNotchWithAlert(alert: CatAlert): void {
+  if (!notchWindow || notchWindow.isDestroyed()) {
+    createNotchWindow();
+    setTimeout(() => expandNotchWithAlert(alert), 300);
+    return;
+  }
+
+  // 当前周期未结束，新通知入队等待
+  if (notchExpandTimer) {
+    notchAlertQueue.push(alert);
+    return;
+  }
+
+  // 注入 showAlert：HTML 内展开黑框 → 显示 emoji+文字 → 定时收回
+  const escapedMsg = alert.message.replace(/'/g, "\\'").replace(/\n/g, ' ');
+  const escapedEmoji = alert.emoji.replace(/'/g, "\\'");
+  notchWindow.webContents.executeJavaScript(
+    `showAlert('${escapedEmoji}', '${escapedMsg}', ${alert.level})`
+  ).catch(() => {});
+
+  // 4.7s 后处理队列中的下一条
+  notchExpandTimer = setTimeout(() => {
+    notchExpandTimer = null;
+    if (notchAlertQueue.length > 0) {
+      const next = notchAlertQueue.shift()!;
+      expandNotchWithAlert(next);
+    }
+  }, ALERT_DISPLAY_MS);
+}
+
+/** 触发灵宠变身：cat.glb 从屏幕底部飞入中央 + 口吐气泡显示通知内容（Three.js + GSAP）*/
+async function triggerSpiritPet(alert: CatAlert): Promise<void> {
+  if (!notchWindow || notchWindow.isDestroyed()) {
+    createNotchWindow();
+    setTimeout(() => triggerSpiritPet(alert), 400);
+    return;
+  }
+
+  const display = screen.getPrimaryDisplay();
+  const { width: screenW, height: screenH } = display.size;
+  const spiritSpec = getSpiritPetSpec(currentPetLevel);
+
+  // 确保 Three.js + GSAP + GLTFLoader 已注入 notchWindow
+  try {
+    const libsReady = await notchWindow.webContents.executeJavaScript(
+      `!!(window.THREE && window.gsap && window.THREE.GLTFLoader)`
+    );
+    if (!libsReady) {
+      console.log('[SpiritPet] Three.js/GSAP/GLTFLoader not ready, injecting now...');
+      const { threeScript, gsapScript } = loadSpiritPetScripts();
+      const gltfBundle = loadGLTFLoaderBundle();
+      if (!threeScript || !gsapScript) {
+        console.error('[SpiritPet] Failed to load Three.js or GSAP scripts from disk');
+        return;
+      }
+      await notchWindow.webContents.executeJavaScript(threeScript + '\nvoid 0;');
+      await notchWindow.webContents.executeJavaScript(gsapScript + '\nvoid 0;');
+      if (gltfBundle) {
+        await notchWindow.webContents.executeJavaScript(gltfBundle + '\nvoid 0;');
+        console.log('[SpiritPet] Three.js + GSAP + GLTFLoader injected successfully');
+      } else {
+        console.warn('[SpiritPet] GLTFLoader bundle not found, 3D models unavailable');
+      }
+    }
+  } catch (err) {
+    console.error('[SpiritPet] Script injection check failed:', err);
+    return;
+  }
+
+  // 直接注入灵宠飞入动画（不再依赖 pet3D 蓄力，灵宠从底部直接飞入）
+  const modelBase64 = loadSpiritModelData(currentPetLevel);
+  const bubble = { emoji: alert.emoji, message: alert.message };
+  const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec, modelBase64, bubble);
+  notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
+    console.error('[SpiritPet] executeJavaScript failed:', err);
+  });
+
+  console.log(`[SpiritPet] triggered: Lv${currentPetLevel} ${spiritSpec.spiritName} (${getSpiritPetDuration(currentPetLevel)}ms)`);
+}
+
+/** 切换灵宠等级：销毁现有 notchWindow → 200ms 后用新 PetSpec 重建（避免 reload 白闪）*/
+function setPetLevel(newLevel: PetLevel): void {
+  if (!isValidPetLevel(newLevel)) {
+    console.warn('[PetLevel] invalid level:', newLevel);
+    return;
+  }
+  if (newLevel === currentPetLevel && notchWindow && !notchWindow.isDestroyed()) {
+    return; // 等级未变更，不操作
+  }
+  currentPetLevel = newLevel;
+  savePetLevel(newLevel);
+
+  // 销毁现有 notchWindow（清空队列防新动画在销毁后跑空）
+  notchAlertQueue.length = 0;
+  if (notchExpandTimer) {
+    clearTimeout(notchExpandTimer);
+    notchExpandTimer = null;
+  }
+  if (notchWindow && !notchWindow.isDestroyed()) {
+    notchWindow.destroy();
+    notchWindow = null;
+  }
+
+  // 200ms 延迟后重建（让 OS 完成销毁，避免同帧 destroy+create 白闪）
+  setTimeout(() => {
+    createNotchWindow();
+    console.log(`[PetLevel] switched to Lv${newLevel} (${getPetSpec(newLevel).name})`);
+  }, 200);
+}
+
+/** 回缩到静默态（已由 startAlertSequence 内置完成，此函数保留为兼容空操作） */
+function collapseNotchToIdle(): void {
+  if (!notchWindow || notchWindow.isDestroyed()) return;
+  notchWindow.webContents.executeJavaScript(`collapse()`).catch(() => {});
 }
 
 function showNotification(title: string, body: string): void {
-  if (!Notification.isSupported()) return;
-  new Notification({ title, body, silent: true }).show();
+  // 统一走灵动岛，不再使用系统通知
+  const infoAlert: CatAlert = {
+    level: 1,
+    message: `${title} — ${body}`,
+    emoji: '📊',
+    timestamp: Date.now(),
+  };
+  expandNotchWithAlert(infoAlert);
 }
 
 // 防止多实例
@@ -303,12 +1284,29 @@ app.on('activate', () => {
 // 显示 Dock 图标
 app.dock?.show();
 
+// [DEBUG] SIGUSR2 触发 Overlay 测试（现在测试 notch 灵动岛扩展）
+process.on('SIGUSR2', () => {
+  console.log('[DEBUG] SIGUSR2 received, triggering notch expand test');
+  const testAlert: CatAlert = {
+    level: 2,
+    message: '你已经连续工作 45 分钟了喵~ 站起来活动一下吧！',
+    emoji: '🐱',
+    timestamp: Date.now(),
+  };
+  expandNotchWithAlert(testAlert);
+});
+
 app.on('window-all-closed', () => {
   // MenuBar 应用不在所有窗口关闭时退出
 });
 
 app.on('before-quit', () => {
+  globalShortcut.unregisterAll();
   collector?.stop();
   reportScheduler?.stop();
   closeDatabase();
+  if (notchWindow && !notchWindow.isDestroyed()) {
+    notchWindow.destroy();
+    notchWindow = null;
+  }
 });

@@ -17,6 +17,6 @@
     "composite": true,
     "baseUrl": "."
   },
-  "include": ["src/main/**/*", "src/shared/**/*"],
+  "include": ["src/main/**/*", "src/shared/**/*", "src/shared/**/*.json"],
   "exclude": ["node_modules", "dist", "src/renderer"]
 }

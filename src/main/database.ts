@@ -2,7 +2,9 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
-import { DailyReport, WorkModeStats, ScreenshotInsight, GitSnapshot, TimelineDistribution, DistributionItem } from '../shared/types';
+import { DailyReport, WorkModeStats, ScreenshotInsight, GitSnapshot, TimelineDistribution, DistributionItem, NotificationRecord } from '../shared/types';
+// 重导出 NotificationRecord（main 侧消费方沿用 from './database'）
+export type { NotificationRecord };
 
 const DATA_DIR = path.join(os.homedir(), '.focuscat');
 const LEGACY_DATA_DIR = path.join(os.homedir(), '.flowcoach');
@@ -182,6 +184,26 @@ function initializeSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_system_events_ts ON system_events(timestamp);
     CREATE INDEX IF NOT EXISTS idx_screenshot_insights_ts ON screenshot_insights(timestamp);
     CREATE INDEX IF NOT EXISTS idx_git_snapshots_ts ON git_snapshots(timestamp);
+
+    CREATE TABLE IF NOT EXISTS friday_notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ext_id TEXT,
+      dedup_hash TEXT NOT NULL,
+      received_at INTEGER NOT NULL,
+      level INTEGER NOT NULL,
+      title TEXT,
+      body TEXT NOT NULL,
+      emoji TEXT NOT NULL DEFAULT '🐱',
+      channel TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'friday',
+      read_at INTEGER,
+      ttl_ms INTEGER,
+      display_count INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_friday_notif_received ON friday_notifications(received_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_friday_notif_unread ON friday_notifications(read_at) WHERE read_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_friday_notif_dedup ON friday_notifications(dedup_hash);
+    CREATE INDEX IF NOT EXISTS idx_friday_notif_ext ON friday_notifications(ext_id);
   `);
 
   // Migration: 给已有的 daily_reports 表添加 extended_data 列
@@ -625,4 +647,283 @@ export function closeDatabase(): void {
     database.close();
     database = null;
   }
+}
+
+// ===== 数据清理策略 =====
+
+/** 聚合归档表 schema（首次调用时创建） */
+function ensureArchiveTables(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS archived_daily_stats (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL UNIQUE,
+      window_event_count INTEGER NOT NULL DEFAULT 0,
+      keyboard_event_count INTEGER NOT NULL DEFAULT 0,
+      mouse_event_count INTEGER NOT NULL DEFAULT 0,
+      total_key_count INTEGER NOT NULL DEFAULT 0,
+      total_click_count INTEGER NOT NULL DEFAULT 0,
+      total_move_pixels INTEGER NOT NULL DEFAULT 0,
+      active_minutes INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+  `);
+}
+
+/**
+ * 对超过 30 天的高频原始事件进行聚合归档 + 清理。
+ * 聚合维度：按天统计 window_events / keyboard_events / mouse_events 的核心指标
+ * 清理：删除已聚合的原始行
+ * 保留：daily_reports / screenshot_insights / flow_sessions / git_snapshots（不清理）
+ *
+ * 幂等：已归档日期不会重复处理（archived_daily_stats.date UNIQUE）
+ */
+export function runDataCleanup(): { archivedDays: number; deletedRows: number } {
+  const db = getDatabase();
+  ensureArchiveTables(db);
+
+  const cutoffTs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  let archivedDays = 0;
+  let deletedRows = 0;
+
+  // 查找需要归档的日期（有 window_events 且早于 30 天前）
+  const dates = db.prepare(`
+    SELECT DISTINCT strftime('%Y-%m-%d', timestamp/1000, 'unixepoch', 'localtime') as date
+    FROM window_events
+    WHERE timestamp < ?
+    ORDER BY date ASC
+  `).pluck().all(cutoffTs) as string[];
+
+  for (const dateStr of dates) {
+    // 检查是否已归档
+    const existing = db.prepare('SELECT 1 FROM archived_daily_stats WHERE date = ?').get(dateStr);
+    if (existing) continue;
+
+    // 计算当天时间范围
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const dayStart = new Date(year, month - 1, day).getTime();
+    const dayEnd = dayStart + 24 * 60 * 60 * 1000;
+
+    // 聚合各表指标
+    const windowCount = (db.prepare(
+      'SELECT COUNT(*) FROM window_events WHERE timestamp >= ? AND timestamp < ?'
+    ).pluck().get(dayStart, dayEnd) as number) || 0;
+
+    const keyboardStats = db.prepare(
+      'SELECT COUNT(*) as cnt, COALESCE(SUM(key_count), 0) as total_keys FROM keyboard_events WHERE timestamp >= ? AND timestamp < ?'
+    ).get(dayStart, dayEnd) as { cnt: number; total_keys: number };
+
+    const mouseStats = db.prepare(
+      'SELECT COUNT(*) as cnt, COALESCE(SUM(click_count), 0) as total_clicks, COALESCE(SUM(move_pixels), 0) as total_pixels FROM mouse_events WHERE timestamp >= ? AND timestamp < ?'
+    ).get(dayStart, dayEnd) as { cnt: number; total_clicks: number; total_pixels: number };
+
+    const activeMin = calcActiveMinutes(db, dayStart, dayEnd);
+
+    // 写入归档表
+    db.prepare(`
+      INSERT OR IGNORE INTO archived_daily_stats
+        (date, window_event_count, keyboard_event_count, mouse_event_count, total_key_count, total_click_count, total_move_pixels, active_minutes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      dateStr, windowCount, keyboardStats.cnt, mouseStats.cnt,
+      keyboardStats.total_keys, mouseStats.total_clicks, mouseStats.total_pixels,
+      activeMin, Date.now()
+    );
+
+    // 删除已归档的原始数据
+    const r1 = db.prepare('DELETE FROM window_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+    const r2 = db.prepare('DELETE FROM keyboard_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+    const r3 = db.prepare('DELETE FROM mouse_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+
+    deletedRows += r1.changes + r2.changes + r3.changes;
+    archivedDays++;
+  }
+
+  if (archivedDays > 0) {
+    console.log(`[Database] Data cleanup: archived ${archivedDays} days, deleted ${deletedRows} raw rows`);
+  }
+
+  return { archivedDays, deletedRows };
+}
+
+// ============================================
+// Friday 通知持久化（friday_notifications 表）
+// 设计见 ~/agentTask/runs/20260624_230403_friday_notch_persist/artifacts/design.md §2/§5
+// ============================================
+
+/** 上限：表行数硬顶 + 保留期（懒 prune，每次 insert 后触发） */
+const FRIDAY_NOTIF_MAX_ROWS = 1000;
+const FRIDAY_NOTIF_RETAIN_MS = 90 * 24 * 60 * 60 * 1000; // 90 天
+/** 无 ext_id 时的去重窗口：同 dedup_hash 在此窗口内视为重复 */
+const FRIDAY_NOTIF_DEDUP_WINDOW_MS = 10_000;
+
+/** insert 结果 */
+export interface InsertNotificationResult {
+  /** 新插入记录的 id；去重命中时为既有记录 id */
+  id: number;
+  /** true=新增入库；false=去重命中（ext_id 或 dedup_hash 窗口内重复） */
+  stored: boolean;
+}
+
+/** 计算去重指纹：level|title|body|channel 的 sha256 截断（无需密码学强度，仅做指纹） */
+function computeDedupHash(level: number, title: string | null, body: string, channel: string): string {
+  const crypto = require('crypto');
+  return crypto
+    .createHash('sha256')
+    .update(`${level}|${title ?? ''}|${body}|${channel}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/**
+ * 插入一条 friday 通知（含去重）。
+ * - ext_id 命中 → stored=false（幂等）
+ * - 无 ext_id → dedup_hash 10s 窗口内命中 → stored=false（计 display_count++）
+ * - 否则 insert，返回 stored=true
+ */
+export function insertFridayNotification(
+  alert: { level: number; message: string; emoji: string; category?: 'normal' | 'spirit' },
+  opts: { source?: string; ext_id?: string | null; title?: string | null; ttl_ms?: number | null },
+): InsertNotificationResult {
+  const db = getDatabase();
+  const receivedAt = Date.now();
+  const source = opts.source ?? 'friday';
+  const extId = opts.ext_id ?? null;
+  const ttlMs = opts.ttl_ms ?? null;
+  // body 优先取显式 title/body 拆分；alert.message 已含 title 拼接，此处存拆分后的 body
+  const title = opts.title ?? null;
+  const body = alert.message;
+  const channel: 'normal' | 'spirit' =
+    alert.category === 'spirit' ? 'spirit' : alert.category === 'normal' ? 'normal' : 'normal';
+  const dedupHash = computeDedupHash(alert.level, title, body, channel);
+
+  // 1. ext_id 幂等
+  if (extId) {
+    const hit = db
+      .prepare('SELECT id FROM friday_notifications WHERE ext_id = ?')
+      .get(extId) as { id: number } | undefined;
+    if (hit) {
+      // 重复显示计次，不更新 read_at
+      db.prepare('UPDATE friday_notifications SET display_count = display_count + 1 WHERE id = ?').run(hit.id);
+      return { id: hit.id, stored: false };
+    }
+  }
+
+  // 2. dedup_hash 时间窗口
+  const windowCutoff = receivedAt - FRIDAY_NOTIF_DEDUP_WINDOW_MS;
+  const hashHit = db
+    .prepare('SELECT id FROM friday_notifications WHERE dedup_hash = ? AND received_at >= ? ORDER BY id DESC LIMIT 1')
+    .get(dedupHash, windowCutoff) as { id: number } | undefined;
+  if (hashHit) {
+    db.prepare('UPDATE friday_notifications SET display_count = display_count + 1 WHERE id = ?').run(hashHit.id);
+    return { id: hashHit.id, stored: false };
+  }
+
+  // 3. insert
+  const info = db
+    .prepare(
+      `INSERT INTO friday_notifications
+        (ext_id, dedup_hash, received_at, level, title, body, emoji, channel, source, read_at, ttl_ms, display_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0)`,
+    )
+    .run(
+      extId,
+      dedupHash,
+      receivedAt,
+      alert.level,
+      title,
+      body,
+      alert.emoji || '🐱',
+      channel,
+      source,
+      ttlMs,
+    );
+
+  // 4. 懒 prune（insert 成功后）
+  pruneOldNotifications(db);
+
+  return { id: Number(info.lastInsertRowid), stored: true };
+}
+
+/** 懒 prune：超 1000 条删尾部 + 超 90 天删除。不抛错（持久化失败不影响显示流）。 */
+function pruneOldNotifications(db: Database.Database): void {
+  try {
+    // 容量上限
+    const total = (db.prepare('SELECT COUNT(*) AS c FROM friday_notifications').get() as { c: number }).c;
+    if (total > FRIDAY_NOTIF_MAX_ROWS) {
+      const excess = total - 950; // 留 buffer
+      db.prepare(
+        `DELETE FROM friday_notifications
+         WHERE id IN (SELECT id FROM friday_notifications ORDER BY received_at ASC LIMIT ?)`,
+      ).run(excess);
+    }
+    // 保留期
+    const cutoff = Date.now() - FRIDAY_NOTIF_RETAIN_MS;
+    db.prepare('DELETE FROM friday_notifications WHERE received_at < ?').run(cutoff);
+  } catch (e) {
+    console.warn('[Database] pruneOldNotifications failed:', e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** 拉取历史通知（最新在上） */
+export function listFridayNotifications(opts: {
+  limit?: number;
+  offset?: number;
+  onlyUnread?: boolean;
+} = {}): NotificationRecord[] {
+  const db = getDatabase();
+  const limit = Math.min(opts.limit ?? 200, 500);
+  const offset = Math.max(opts.offset ?? 0, 0);
+  const where = opts.onlyUnread ? 'WHERE read_at IS NULL' : '';
+  const rows = db
+    .prepare(
+      `SELECT id, ext_id, received_at, level, title, body, emoji, channel, source, read_at, ttl_ms, display_count
+       FROM friday_notifications ${where}
+       ORDER BY received_at DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .all(limit, offset) as NotificationRecord[];
+  return rows;
+}
+
+/** 未读计数（read_at IS NULL，走 partial index） */
+export function getUnreadNotificationCount(): number {
+  const db = getDatabase();
+  return (db.prepare('SELECT COUNT(*) AS c FROM friday_notifications WHERE read_at IS NULL').get() as { c: number }).c;
+}
+
+/**
+ * 标记已读。
+ * - { id } 单条标记
+ * - { all: true } 全部已读
+ * 返回受影响行数。
+ */
+export function markNotificationsRead(opts: { id?: number; all?: boolean }): number {
+  const db = getDatabase();
+  const now = Date.now();
+  let info: { changes: number };
+  if (opts.all) {
+    info = db.prepare('UPDATE friday_notifications SET read_at = ? WHERE read_at IS NULL').run(now);
+  } else if (opts.id != null) {
+    info = db.prepare('UPDATE friday_notifications SET read_at = ? WHERE id = ? AND read_at IS NULL').run(now, opts.id);
+  } else {
+    return 0;
+  }
+  return info.changes;
+}
+
+/**
+ * 清空通知。
+ * - { onlyRead: true } 仅清已读
+ * - 默认清全部
+ * 返回删除行数。
+ */
+export function clearNotifications(opts: { onlyRead?: boolean } = {}): number {
+  const db = getDatabase();
+  let info: { changes: number };
+  if (opts.onlyRead) {
+    info = db.prepare('DELETE FROM friday_notifications WHERE read_at IS NOT NULL').run();
+  } else {
+    info = db.prepare('DELETE FROM friday_notifications').run();
+  }
+  return info.changes;
 }

@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 日报
   getReport: (date: string) => ipcRenderer.invoke('report:get', date),
   getRecentReports: (limit?: number) => ipcRenderer.invoke('report:recent', limit),
-  generateReportNow: () => ipcRenderer.invoke('report:generate-now'),
+  generateReportNow: (date?: string) => ipcRenderer.invoke('report:generate-now', date),
 
   // 心流状态
   getFlowState: () => ipcRenderer.invoke('flow:state'),
@@ -43,8 +43,55 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // AgentTask 完整分析（含 LLM 归类 + 统计）
   getAgentTaskAnalysis: () => ipcRenderer.invoke('agent-task:analysis'),
 
+  // AgentTask 天级别分析（每日产能饱和度）
+  getAgentTaskDailyAnalysis: (days?: number) => ipcRenderer.invoke('agent-task:daily-analysis', days),
+
+  // 晨间规划
+  getYesterdaySuggestions: () => ipcRenderer.invoke('day-planning:yesterday-suggestions'),
+  saveDayGoals: (goals: string[]) => ipcRenderer.invoke('day-planning:save-goals', goals),
+
+  // 通用 invoke（供新页面使用）
+  invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args),
+
   // 导航事件监听
   onNavigate: (callback: (page: string) => void) => {
     ipcRenderer.on('navigate', (_event, page) => callback(page));
+  },
+
+  // 主题变化监听
+  onThemeChange: (callback: (isDark: boolean) => void) => {
+    const handler = (_event: any, isDark: boolean) => callback(isDark);
+    ipcRenderer.on('theme:changed', handler);
+    return () => { ipcRenderer.removeListener('theme:changed', handler); };
+  },
+  getTheme: () => ipcRenderer.invoke('theme:get'),
+
+  // Focus Session tick 监听
+  onSessionTick: (callback: (state: any) => void) => {
+    const handler = (_event: any, state: any) => callback(state);
+    ipcRenderer.on('focus-session:tick', handler);
+    return () => { ipcRenderer.removeListener('focus-session:tick', handler); };
+  },
+
+  // ===== 灵宠等级（Pet Level）=====
+  getPetLevel: () => ipcRenderer.invoke('pet:get-level'),
+  setPetLevel: (level: 1 | 2 | 3 | 4) => ipcRenderer.invoke('pet:set-level', { level }),
+  listPetLevels: () => ipcRenderer.invoke('pet:list-all'),
+
+  // ===== 灵宠变身（Spirit Pet Morph）=====
+  triggerSpiritPet: () => ipcRenderer.invoke('pet:trigger-spirit'),
+
+  // ===== Friday 通知历史 / 未读 =====
+  listNotifications: (opts?: { limit?: number; offset?: number; onlyUnread?: boolean }) =>
+    ipcRenderer.invoke('notifications:list', opts),
+  getUnreadNotificationCount: () => ipcRenderer.invoke('notifications:unread-count'),
+  markNotificationRead: (id: number) => ipcRenderer.invoke('notifications:mark-read', { id }),
+  markAllNotificationsRead: () => ipcRenderer.invoke('notifications:mark-read', { all: true }),
+  clearNotifications: (onlyRead?: boolean) => ipcRenderer.invoke('notifications:clear', { onlyRead }),
+  // 未读角标刷新推送（主进程 → 渲染）
+  onUnreadUpdated: (callback: (count: number) => void) => {
+    const handler = (_event: any, count: number) => callback(count);
+    ipcRenderer.on('notifications:unread-updated', handler);
+    return () => { ipcRenderer.removeListener('notifications:unread-updated', handler); };
   },
 });

@@ -80,6 +80,10 @@ export interface ScreenshotInsight {
   multitaskingLevel: 'single' | 'dual' | 'heavy';
   /** 下钻内容：根据活动类型提供的细粒度信息 */
   contentDrilldown: ContentDrilldown | null;
+  /** v3 自由叙事：LLM 像写观察日记一样自由描述画面所见+推理+前因后果，不限字数（可能 200~600 字） */
+  narrative?: string | null;
+  /** v3 自由短语数组：LLM 自由抽取的关键信息，无 category 枚举、无字数限制，0~多条 */
+  highlights?: string[];
 }
 
 /** 截屏内容下钻信息 */
@@ -90,10 +94,17 @@ export interface ContentDrilldown {
     language: string;
     taskDescription: string;
   };
-  /** 聊天类：对话对象/群名、讨论主题 */
+  /** 聊天类：v3 自由叙述，字段全部 optional，LLM 能填多少填多少，不再限定取值集合 */
   chatContext?: {
-    chatTarget: string;
-    topic: string;
+    chatTarget: string;                    // 旧字段保留：对话对象/群名
+    topic: string;                         // 旧字段保留：讨论主题
+    // ↓↓↓ v3 新增（全部 optional，自由文本，无枚举约束）
+    chatPlatform?: string;                 // 钉钉/微信/企微/Slack/飞书/Teams 等，自由填写
+    chatType?: string;                     // 单聊/群聊/频道/未知，自由填写
+    mentionedMe?: boolean | null;          // 是否 @我
+    unreadHint?: string | null;            // 未读提示，自由文本
+    latestMessageDigest?: string | null;   // 最新消息摘要，自由文本
+    extra?: string | null;                 // LLM 想补的其他自由信息
   };
   /** 浏览类：页面标题、主要内容摘要 */
   browsingContext?: {
@@ -311,6 +322,67 @@ export interface TimelineDistribution {
   totals: { insightCount: number; minutes: number };
 }
 
+// ===== 天级别（每日产能饱和度） =====
+
+/** 每日饱和线（分钟）：8 小时 */
+export const DAILY_SATURATION_MINUTES = 480;
+
+/** 单个任务在某天的时长贡献（跨日任务拆分后的切片） */
+export interface DailyTaskContribution {
+  taskId: string;
+  summary: string;
+  /** 归属项目（来自 LLM 归类） */
+  projectName: string;
+  /** 项目 emoji */
+  projectEmoji: string;
+  /** 该任务在此天贡献的分钟数 */
+  minutesOnThisDay: number;
+  /** 任务最终状态 */
+  status: string;
+  /** 执行 Agent */
+  agent: string;
+  /** 该任务的整体时长（不含拆分） */
+  totalDurationMinutes: number;
+  /** 任务整体起止（用于排序/展示） */
+  startTime: string;
+  endTime: string;
+}
+
+/** 某一天的 AgentTask 运行汇总 */
+export interface DailyTaskSummary {
+  /** YYYY-MM-DD */
+  date: string;
+  /** 当天所有任务运行总时长（含跨日拆分） */
+  totalMinutes: number;
+  /** 当天涉及的任务数 */
+  taskCount: number;
+  /** 当天完成的任务数（运行成功+部分成功，按结束日期归属） */
+  completedCount: number;
+  /** 当天失败的任务数 */
+  failedCount: number;
+  /** 当天仍在运行的任务数 */
+  inProgressCount: number;
+  /** totalMinutes / 480，0~N，可 > 1 表示超出饱和线 */
+  saturationRatio: number;
+  /** 当天各任务的时长明细 */
+  taskContributions: DailyTaskContribution[];
+}
+
+/** 天级别分析结果 */
+export interface DailyTaskAnalysis {
+  /** 日期范围内的每日汇总，按日期倒序 */
+  dailySummaries: DailyTaskSummary[];
+  /** 整体统计 */
+  overallStats: {
+    totalDays: number;
+    totalWorkMinutes: number;
+    avgDailyMinutes: number;
+    /** 达到 8h 饱和线的天数 */
+    saturatedDays: number;
+    longestDayMinutes: number;
+  };
+}
+
 /** 日报 - 工作流水线条目 */
 export interface WorkTimelineEntry {
   timeRange: string;
@@ -330,6 +402,43 @@ export interface SuggestionItem {
   action: string;
   reason: string;
   expectedEffect: string;
+  /** 可量化验证条件，次日日报自动校验落实情况（如"碎片指数<0.05"、"深度工作占比>40%"） */
+  verificationCondition?: string;
+}
+
+/** 维度评分（5 维度评价体系，每个维度独立打分） */
+export interface DimensionScore {
+  /** 1-10 分 */
+  score: number;
+  /** 趋势箭头 */
+  trend: '↑' | '↓' | '→';
+  /** 一句话说明该维度的评分依据 */
+  detail: string;
+}
+
+/** 时段预分析结果（Stage 1 flash 输出，每 2 小时一段） */
+export interface PeriodPreAnalysis {
+  /** 时段标签，如 "上午前半 (09:00-11:00)" */
+  periodLabel: string;
+  /** 该时段 2-3 句话概括 */
+  periodSummary: string;
+  /** 主要活动列表 */
+  keyActivities: string[];
+  /** 心流质量 */
+  flowQuality: 'high' | 'medium' | 'low';
+  /** 打断详情（语义打断的细粒度记录） */
+  interruptionDetail: Array<{
+    from: string;
+    to: string;
+    recoveryMinutes: number;
+    reason: string;
+  }>;
+  /** 该时段主要项目 */
+  projectFocus: string;
+  /** 沟通质量 */
+  communicationQuality: 'focused' | 'scattered' | 'idle';
+  /** 该时段产出评分 1-10 */
+  productivityScore: number;
 }
 
 /** 日报数据 */
@@ -349,6 +458,16 @@ export interface DailyReport {
   diagnosis?: DiagnosisItem[];
   /** 结构化提效建议 */
   structuredSuggestions?: SuggestionItem[];
+  /** 5 维度评分（D1-D5，新增） */
+  dimensionScores?: {
+    deepProductivity: DimensionScore;
+    attentionHealth: DimensionScore;
+    aiCollabEfficiency: DimensionScore;
+    workPace: DimensionScore;
+    communicationQuality: DimensionScore;
+  };
+  /** 分时段预分析摘要（Stage 1 输出，新增） */
+  periodAnalyses?: PeriodPreAnalysis[];
 }
 
 /** 猫咪提示 */
@@ -357,6 +476,29 @@ export interface CatAlert {
   message: string;
   emoji: string;
   timestamp: number;
+  /**
+   * 通知分类（可选）。
+   * - 缺省：按 level 自动分类（见 shared/notification-spec.ts 的 classifyCatAlert）
+   * - 'normal' / 'spirit'：显式 override，强制走对应通知路径
+   * 引用 notification-spec 中的 NotificationCategory 类型需避免循环依赖，故此处用联合字面量。
+   */
+  category?: 'normal' | 'spirit';
+}
+
+/** Friday 通知历史记录（friday_notifications 表行 → TS，主进程/渲染进程共享） */
+export interface NotificationRecord {
+  id: number;
+  ext_id: string | null;
+  received_at: number;
+  level: number;
+  title: string | null;
+  body: string;
+  emoji: string;
+  channel: 'normal' | 'spirit';
+  source: string;
+  read_at: number | null;
+  ttl_ms: number | null;
+  display_count: number;
 }
 
 /** 应用设置 */
@@ -369,6 +511,8 @@ export interface AppSettings {
   advisorEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
+  /** 是否使用沉浸式 Overlay 提醒（Level 2+ 时弹出透明悬浮窗而非系统通知） */
+  useOverlayNotification: boolean;
 }
 
 /** IM 应用的 bundleId 列表 */
@@ -384,6 +528,7 @@ export const IM_BUNDLE_IDS = [
 
 /** 深度工作应用的 bundleId 列表 */
 export const DEEP_WORK_BUNDLE_IDS = [
+  // IDE & 终端（传统编码）
   'com.microsoft.VSCode',
   'com.apple.dt.Xcode',
   'com.jetbrains.intellij',
@@ -392,10 +537,22 @@ export const DEEP_WORK_BUNDLE_IDS = [
   'com.apple.Terminal',
   'com.jetbrains.WebStorm',
   'com.jetbrains.pycharm',
+  // AI Agent 编排工具（原生客户端）
+  'com.qoder.work',
+  'com.qoder.ide',
+  'com.anthropic.claude',
+  'com.openai.chat',
+  'com.openai.chatgpt',
+  'com.todesktop.230313mzl4w4u92', // Cursor
+  'dev.warp.Warp-Stable',
+  // 架构与设计工具（原生客户端）
+  'com.electron.drawio',
+  'com.figma.Desktop',
 ];
 
 /** App 分类映射 */
 export const APP_CATEGORY: Record<string, WorkMode> = {
+  // IDE & 终端（传统编码）
   'com.microsoft.VSCode': 'deep_work',
   'com.apple.dt.Xcode': 'deep_work',
   'com.jetbrains.intellij': 'deep_work',
@@ -404,6 +561,18 @@ export const APP_CATEGORY: Record<string, WorkMode> = {
   'com.apple.Terminal': 'deep_work',
   'com.jetbrains.WebStorm': 'deep_work',
   'com.jetbrains.pycharm': 'deep_work',
+  // AI Agent 编排工具
+  'com.qoder.work': 'deep_work',
+  'com.qoder.ide': 'deep_work',
+  'com.anthropic.claude': 'deep_work',
+  'com.openai.chat': 'deep_work',
+  'com.openai.chatgpt': 'deep_work',
+  'com.todesktop.230313mzl4w4u92': 'deep_work', // Cursor
+  'dev.warp.Warp-Stable': 'deep_work',
+  // 架构与设计工具
+  'com.electron.drawio': 'deep_work',
+  'com.figma.Desktop': 'deep_work',
+  // 沟通协作
   'com.alibaba.DingTalkMac': 'communication',
   'com.tencent.xinWeChat': 'communication',
   'com.tencent.qq': 'communication',
@@ -440,3 +609,103 @@ export const WORK_DOMAINS = [
   'yuque.com', 'npmjs.com', 'docker.com',
   'aws.amazon.com', 'cloud.google.com', 'azure.microsoft.com',
 ];
+
+/**
+ * 深度工作域名列表
+ * 浏览器中访问这些域名时，时间应归类为 deep_work 而非 shallow_work。
+ * 覆盖场景：AI Agent 编排、Prompt 设计、代码 Review、架构决策。
+ */
+export const DEEP_WORK_DOMAINS = [
+  // AI Agent 编排 & Prompt 设计
+  'claude.ai', 'chat.openai.com', 'chatgpt.com',
+  'qoder.com', 'app.qoder.com',
+  'gemini.google.com', 'aistudio.google.com',
+  'copilot.microsoft.com',
+  'poe.com', 'perplexity.ai',
+  // 代码 Review & 协作
+  'github.com', 'gitlab.com',
+  'code.alibaba-inc.com', 'codeup.aliyun.com',
+  'bitbucket.org',
+  // 架构决策 & 设计
+  'figma.com', 'whimsical.com', 'miro.com',
+  'excalidraw.com', 'draw.io', 'app.diagrams.net',
+  'lucidchart.com', 'eraser.io',
+  // 技术文档 & 知识管理
+  'notion.so', 'yuque.com',
+  'confluence', 'aone.alibaba-inc.com',
+];
+
+// ===== 周报/月报 =====
+
+/** 5 维度周环比数据 */
+export interface DimensionWeekComparison {
+  dimension: string;
+  dimensionLabel: string;
+  thisWeekAvg: number;
+  lastWeekAvg: number;
+  /** 变化百分比（正数=提升，负数=下降） */
+  changePercent: number;
+  trend: 'improved' | 'declined' | 'stable';
+}
+
+/** 周报数据 */
+export interface WeeklyReport {
+  /** 周标识，如 "2026-W24" */
+  weekId: string;
+  /** 周起止日期 */
+  startDate: string;
+  endDate: string;
+  /** 本周总工作时长（分钟） */
+  totalWorkMinutes: number;
+  /** 本周总深度工作（分钟） */
+  totalDeepWorkMinutes: number;
+  /** 5 维度周平均分（雷达图数据） */
+  dimensionAverages: {
+    deepProductivity: number;
+    attentionHealth: number;
+    aiCollabEfficiency: number;
+    workPace: number;
+    communicationQuality: number;
+  };
+  /** 5 维度周环比 */
+  weekOverWeek: DimensionWeekComparison[];
+  /** 本周亮点（从日报中提炼） */
+  highlights: string[];
+  /** 本周改进机会 */
+  improvements: string[];
+  /** 包含的日报日期 */
+  dailyReportDates: string[];
+}
+
+/** 月报数据 */
+export interface MonthlyReport {
+  /** 月份标识，如 "2026-06" */
+  monthId: string;
+  /** 月度总工作时长 */
+  totalWorkMinutes: number;
+  /** 月度总深度工作 */
+  totalDeepWorkMinutes: number;
+  /** 5 维度月平均分 */
+  dimensionAverages: {
+    deepProductivity: number;
+    attentionHealth: number;
+    aiCollabEfficiency: number;
+    workPace: number;
+    communicationQuality: number;
+  };
+  /** 各周的 5 维度走势（供趋势图使用） */
+  weeklyTrend: Array<{
+    weekId: string;
+    scores: {
+      deepProductivity: number;
+      attentionHealth: number;
+      aiCollabEfficiency: number;
+      workPace: number;
+      communicationQuality: number;
+    };
+  }>;
+  /** 月度里程碑 */
+  milestones: string[];
+  /** 包含的周数 */
+  weekCount: number;
+}

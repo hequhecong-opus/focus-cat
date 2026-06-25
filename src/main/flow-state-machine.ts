@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import {
   FlowState, FlowStateChange, FlowEvaluator, FlowEvalContext,
   ScreenshotInsight, DEEP_WORK_BUNDLE_IDS, IM_BUNDLE_IDS,
+  BROWSER_BUNDLE_IDS, DEEP_WORK_DOMAINS,
 } from '../shared/types';
 import { insertFlowSession, endFlowSession } from './database';
 
@@ -63,6 +64,14 @@ export class FlowStateMachine extends EventEmitter {
   private isEvaluating: boolean = false;
   /** tick 已触发评估但尚未完成，阻止重复触发 */
   private pendingFlowEntry: boolean = false;
+  /** debounce 计数器：连续满足心流进入条件的 tick 次数（需 >= 2 才触发 LLM） */
+  private flowEntryDebounceCount: number = 0;
+  /** 当前浏览器活跃域名（由外部注入，用于 URL 级别深度工作判定） */
+  private currentBrowserDomain: string = '';
+  /** 浏览器 bundleId 集合（缓存） */
+  private browserBundleIdSet = new Set(BROWSER_BUNDLE_IDS);
+  /** 深度工作域名集合（缓存） */
+  private deepWorkDomainSet = new Set(DEEP_WORK_DOMAINS);
 
   getState(): FlowState {
     return this.currentState;
@@ -92,6 +101,43 @@ export class FlowStateMachine extends EventEmitter {
     this.recentInsightSummaries = summaries;
   }
 
+  /**
+   * 外部注入当前浏览器 URL 域名。
+   * 当浏览器为焦点窗口且域名属于深度工作域名时，视为深度工作应用。
+   */
+  onBrowserUrl(domain: string): void {
+    this.currentBrowserDomain = domain;
+
+    // 如果当前焦点是浏览器，且新域名是深度工作域名，重新评估状态
+    if (this.browserBundleIdSet.has(this.currentBundleId)) {
+      const isDeepWork = this.isDomainDeepWork(domain);
+      if (isDeepWork && this.currentState === 'idle') {
+        this.transitionTo('warming_up', `浏览器访问深度工作域名: ${domain}`);
+      }
+    }
+  }
+
+  /** 判断当前 bundleId 是否为深度工作应用（含浏览器 URL 判定） */
+  private isCurrentAppDeepWork(bundleId: string): boolean {
+    if (DEEP_WORK_BUNDLE_IDS.includes(bundleId)) return true;
+    // 浏览器 + 深度工作域名 = 深度工作
+    if (this.browserBundleIdSet.has(bundleId) && this.isDomainDeepWork(this.currentBrowserDomain)) {
+      return true;
+    }
+    return false;
+  }
+
+  /** 检查域名是否属于深度工作域名（支持子域名匹配） */
+  private isDomainDeepWork(domain: string): boolean {
+    if (!domain) return false;
+    for (const deepDomain of this.deepWorkDomainSet) {
+      if (domain === deepDomain || domain.endsWith('.' + deepDomain)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** 应用退出时调用，保存正在进行的心流会话 */
   stop(): void {
     this.clearImGraceTimer();
@@ -116,7 +162,7 @@ export class FlowStateMachine extends EventEmitter {
       this.pruneOldSwitches();
     }
 
-    const isDeepWorkApp = DEEP_WORK_BUNDLE_IDS.includes(bundleId);
+    const isDeepWorkApp = this.isCurrentAppDeepWork(bundleId);
     const isImApp = IM_BUNDLE_IDS.includes(bundleId);
 
     switch (this.currentState) {
@@ -185,7 +231,14 @@ export class FlowStateMachine extends EventEmitter {
     switch (this.currentState) {
       case 'warming_up':
         if (durationSec >= CONFIG.flowEntryThresholdSec && !this.pendingFlowEntry) {
-          this.requestFlowEntryEval('持续深度工作达到阈值');
+          // Debounce: require consecutive 2 ticks satisfying condition to avoid false positives
+          this.flowEntryDebounceCount++;
+          if (this.flowEntryDebounceCount >= 2) {
+            this.requestFlowEntryEval('持续深度工作达到阈值');
+          }
+        } else if (durationSec < CONFIG.flowEntryThresholdSec) {
+          // Reset debounce if condition no longer met
+          this.flowEntryDebounceCount = 0;
         }
         break;
 
@@ -358,6 +411,7 @@ export class FlowStateMachine extends EventEmitter {
     this.currentState = newState;
     this.stateEnteredAt = Date.now();
     this.pendingFlowEntry = false; // 状态已变，重置评估锁
+    this.flowEntryDebounceCount = 0; // 重置 debounce 计数
 
     const change: FlowStateChange = {
       previousState,

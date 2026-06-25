@@ -1,5 +1,20 @@
+/**
+ * @deprecated since V2 (commit e38339a)
+ *
+ * V2 重设计后此页面已从主导航中移除。仍保留文件以便 git 历史追溯与潜在回退。
+ * 新版主页参见 `FocusPanelPage.tsx`（当下） + `ReviewPage.tsx`（回顾）。
+ * 不要在新代码中引用此组件。
+ */
 import React, { useState, useEffect, useCallback } from 'react';
 import { DailyReport, FlowState, WorkModeStats } from '../../shared/types';
+
+function todayDateStr(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = (now.getMonth() + 1).toString().padStart(2, '0');
+  const day = now.getDate().toString().padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 interface DashboardPageProps {
   onSettings: () => void;
@@ -26,6 +41,7 @@ export function DashboardPage({ onSettings }: DashboardPageProps) {
   const [report, setReport] = useState<DailyReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(todayDateStr());
 
   const loadData = useCallback(async () => {
     try {
@@ -53,7 +69,8 @@ export function DashboardPage({ onSettings }: DashboardPageProps) {
   const handleGenerateReport = async () => {
     setGenerating(true);
     try {
-      await window.focusCatApi.generateReportNow();
+      const dateParam = selectedDate !== todayDateStr() ? selectedDate : undefined;
+      await window.focusCatApi.generateReportNow(dateParam);
       const reports = await window.focusCatApi.getRecentReports(1);
       if (reports.length > 0) {
         setReport(reports[0]);
@@ -99,13 +116,21 @@ export function DashboardPage({ onSettings }: DashboardPageProps) {
       <div className="report-section">
         <div className="section-header">
           <h3>📊 工作日报</h3>
-          <button
-            className="btn-small"
-            onClick={handleGenerateReport}
-            disabled={generating}
-          >
-            {generating ? '生成中...' : '立即生成'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              style={{ fontSize: 13, padding: '2px 6px', borderRadius: 4, border: '1px solid #ddd' }}
+            />
+            <button
+              className="btn-small"
+              onClick={handleGenerateReport}
+              disabled={generating}
+            >
+              {generating ? '生成中...' : '立即生成'}
+            </button>
+          </div>
         </div>
 
         {report ? (

@@ -1,0 +1,156 @@
+/* ====================================================
+   专注喵 Design Token System
+   Commercial-grade dark theme + glassmorphism
+   ==================================================== */
+
+:root {
+  /* ─── Brand Colors ─── */
+  --fc-brand-primary: #6EE7B7;       /* Mint green - calm focus */
+  --fc-brand-primary-dim: #34D399;
+  --fc-brand-primary-glow: rgba(110, 231, 183, 0.25);
+  --fc-brand-secondary: #A78BFA;     /* Soft violet - flow state */
+  --fc-brand-secondary-glow: rgba(167, 139, 250, 0.2);
+  --fc-brand-accent: #FBBF24;        /* Warm amber - alerts */
+  --fc-brand-accent-glow: rgba(251, 191, 36, 0.2);
+
+  /* ─── Semantic Colors ─── */
+  --fc-success: #34D399;
+  --fc-warning: #FBBF24;
+  --fc-danger: #F87171;
+  --fc-info: #60A5FA;
+  --fc-danger-glow: rgba(248, 113, 113, 0.2);
+
+  /* ─── Background Layers (darkest → lightest) ─── */
+  --fc-bg-base: #0D0D0F;             /* True deep black */
+  --fc-bg-surface: #141418;           /* Card/panel surface */
+  --fc-bg-elevated: #1C1C22;          /* Elevated components */
+  --fc-bg-hover: #242430;             /* Hover state */
+  --fc-bg-active: #2C2C3A;            /* Active/pressed */
+
+  /* ─── Glass / Frosted panels ─── */
+  --fc-glass-bg: rgba(20, 20, 24, 0.72);
+  --fc-glass-border: rgba(255, 255, 255, 0.06);
+  --fc-glass-blur: 24px;
+  --fc-glass-bg-hover: rgba(28, 28, 34, 0.82);
+
+  /* ─── Text ─── */
+  --fc-text-primary: rgba(255, 255, 255, 0.92);
+  --fc-text-secondary: rgba(255, 255, 255, 0.56);
+  --fc-text-tertiary: rgba(255, 255, 255, 0.32);
+  --fc-text-inverse: #0D0D0F;
+
+  /* ─── Border ─── */
+  --fc-border-subtle: rgba(255, 255, 255, 0.06);
+  --fc-border-default: rgba(255, 255, 255, 0.1);
+  --fc-border-strong: rgba(255, 255, 255, 0.16);
+  --fc-border-focus: var(--fc-brand-primary);
+
+  /* ─── Typography (SF Pro / system) ─── */
+  --fc-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --fc-font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', monospace;
+
+  /* Font sizes (type scale: 1.2 ratio) */
+  --fc-text-xs: 11px;
+  --fc-text-sm: 12px;
+  --fc-text-base: 14px;
+  --fc-text-md: 16px;
+  --fc-text-lg: 20px;
+  --fc-text-xl: 24px;
+  --fc-text-2xl: 32px;
+  --fc-text-3xl: 40px;
+
+  /* Font weights */
+  --fc-weight-normal: 400;
+  --fc-weight-medium: 500;
+  --fc-weight-semibold: 600;
+  --fc-weight-bold: 700;
+
+  /* Line heights */
+  --fc-leading-tight: 1.2;
+  --fc-leading-normal: 1.5;
+  --fc-leading-relaxed: 1.7;
+
+  /* ─── Spacing (8px grid) ─── */
+  --fc-space-1: 4px;
+  --fc-space-2: 8px;
+  --fc-space-3: 12px;
+  --fc-space-4: 16px;
+  --fc-space-5: 20px;
+  --fc-space-6: 24px;
+  --fc-space-8: 32px;
+  --fc-space-10: 40px;
+  --fc-space-12: 48px;
+  --fc-space-16: 64px;
+
+  /* ─── Border Radius ─── */
+  --fc-radius-sm: 6px;
+  --fc-radius-md: 10px;
+  --fc-radius-lg: 14px;
+  --fc-radius-xl: 20px;
+  --fc-radius-2xl: 28px;
+  --fc-radius-full: 9999px;
+
+  /* ─── Shadows ─── */
+  --fc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --fc-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --fc-shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --fc-shadow-glow-green: 0 0 20px var(--fc-brand-primary-glow);
+  --fc-shadow-glow-violet: 0 0 20px var(--fc-brand-secondary-glow);
+  --fc-shadow-glow-amber: 0 0 20px var(--fc-brand-accent-glow);
+
+  /* ─── Transitions ─── */
+  --fc-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --fc-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --fc-ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  --fc-duration-fast: 150ms;
+  --fc-duration-normal: 250ms;
+  --fc-duration-slow: 400ms;
+  --fc-duration-slower: 600ms;
+
+  /* ─── Z-index layers ─── */
+  --fc-z-base: 0;
+  --fc-z-raised: 10;
+  --fc-z-overlay: 100;
+  --fc-z-modal: 1000;
+  --fc-z-toast: 2000;
+}
+
+/* ====================================================
+   Light Theme Override
+   Activated via [data-theme="light"] on <html>
+   ==================================================== */
+
+[data-theme="light"] {
+  /* ─── Background Layers (lightest → slightly darker) ─── */
+  --fc-bg-base: #FFFFFF;
+  --fc-bg-surface: #F8F8FA;
+  --fc-bg-elevated: #F0F0F4;
+  --fc-bg-hover: #E8E8EE;
+  --fc-bg-active: #DDDDE5;
+
+  /* ─── Glass / Frosted panels ─── */
+  --fc-glass-bg: rgba(255, 255, 255, 0.78);
+  --fc-glass-border: rgba(0, 0, 0, 0.06);
+  --fc-glass-bg-hover: rgba(248, 248, 250, 0.88);
+
+  /* ─── Text ─── */
+  --fc-text-primary: rgba(13, 13, 15, 0.88);
+  --fc-text-secondary: rgba(13, 13, 15, 0.56);
+  --fc-text-tertiary: rgba(13, 13, 15, 0.32);
+  --fc-text-inverse: #FFFFFF;
+
+  /* ─── Border ─── */
+  --fc-border-subtle: rgba(0, 0, 0, 0.05);
+  --fc-border-default: rgba(0, 0, 0, 0.09);
+  --fc-border-strong: rgba(0, 0, 0, 0.15);
+
+  /* ─── Shadows (lighter for light mode) ─── */
+  --fc-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --fc-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+  --fc-shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.12);
+
+  /* ─── Brand adjustments (slightly deeper for contrast on white) ─── */
+  --fc-brand-primary-glow: rgba(52, 211, 153, 0.18);
+  --fc-brand-secondary-glow: rgba(167, 139, 250, 0.15);
+  --fc-brand-accent-glow: rgba(251, 191, 36, 0.15);
+}

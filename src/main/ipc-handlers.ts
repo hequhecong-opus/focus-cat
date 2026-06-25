@@ -1,14 +1,66 @@
-import { ipcMain, shell } from 'electron';
+import { ipcMain, shell, BrowserWindow } from 'electron';
 import { getApiKey, saveApiKey, deleteApiKey, validateApiKey } from './ai-service';
 import { getDailyReport, getRecentReports, getTimelineEntries, getHeatmapData, getTodayStats, getTimelineDistribution } from './database';
+import { generateWeeklyReport, generateMonthlyReport } from './report-scheduler';
 import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
+import { FocusSession } from './focus-session';
 
 /**
  * 注册所有 IPC 处理器
  * 供渲染进程（React UI）调用主进程能力
  */
 export function registerIpcHandlers(collector: Collector, reportScheduler: ReportScheduler): void {
+  // Focus Session 实例（singleton）
+  const focusSession = new FocusSession();
+
+  // 广播 session tick 到所有渲染进程
+  focusSession.on('session-tick', (state) => {
+    BrowserWindow.getAllWindows().forEach(win => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('focus-session:tick', state);
+      }
+    });
+  });
+
+  // ===== Focus Session =====
+  ipcMain.handle('focus-session:start', async (_event, options: { durationMinutes: number; goal?: string }) => {
+    focusSession.startSession(options);
+    return focusSession.getState();
+  });
+
+  ipcMain.handle('focus-session:end', async () => {
+    focusSession.endSession();
+    return focusSession.getState();
+  });
+
+  ipcMain.handle('focus-session:pause', async () => {
+    focusSession.pauseSession();
+    return focusSession.getState();
+  });
+
+  ipcMain.handle('focus-session:resume', async () => {
+    focusSession.resumeSession();
+    return focusSession.getState();
+  });
+
+  ipcMain.handle('focus-session:get-state', () => {
+    return focusSession.getState();
+  });
+
+  ipcMain.handle('focus-session:get-stats', () => {
+    return focusSession.getTodayStats();
+  });
+
+  // Flow info (combined endpoint for UI)
+  ipcMain.handle('flow:get-info', () => {
+    const flowMachine = collector.getFlowMachine();
+    return {
+      state: flowMachine.getState(),
+      description: flowMachine.getFlowDescription() || '',
+      durationMinutes: Math.round(flowMachine.getFlowDurationMinutes()),
+    };
+  });
   // 系统能力
   ipcMain.handle('shell:open-external', async (_event, url: string) => {
     await shell.openExternal(url);
@@ -48,8 +100,8 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
     return getRecentReports(limit);
   });
 
-  ipcMain.handle('report:generate-now', async () => {
-    await reportScheduler.generateTodayReport();
+  ipcMain.handle('report:generate-now', async (_event, date?: string) => {
+    await reportScheduler.generateTodayReport(date);
     return true;
   });
 
@@ -102,7 +154,63 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
 
   // AgentTask 完整分析（含 LLM 归类 + 统计）
   ipcMain.handle('agent-task:analysis', async () => {
-    return collector.getTaskMonitor().getTaskAnalysis();
+    const t0 = Date.now();
+    try {
+      const r = await collector.getTaskMonitor().getTaskAnalysis();
+      console.log(`[AgentTask] analysis served in ${Date.now() - t0}ms`);
+      return r;
+    } catch (e) {
+      console.error('[AgentTask] analysis failed:', e);
+      throw e;
+    }
+  });
+
+  // AgentTask 天级别分析（每日产能饱和度）
+  ipcMain.handle('agent-task:daily-analysis', async (_event, days?: number) => {
+    return collector.getTaskMonitor().getDailyTaskAnalysis(days);
+  });
+
+  // 晨间规划：获取昨日 top 建议
+  ipcMain.handle('day-planning:yesterday-suggestions', async () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const dateStr = `${yesterday.getFullYear()}-${(yesterday.getMonth() + 1).toString().padStart(2, '0')}-${yesterday.getDate().toString().padStart(2, '0')}`;
+    const report = getDailyReport(dateStr);
+    if (report && report.structuredSuggestions) {
+      return report.structuredSuggestions.slice(0, 3);
+    }
+    return [];
+  });
+
+  // 晨间规划：保存今日目标（存储在内存/简单文件，供猫咪基于目标提醒使用）
+  ipcMain.handle('day-planning:save-goals', async (_event, goals: string[]) => {
+    collector.setDayGoals(goals);
+    return true;
+  });
+
+  // Overlay 通知设置切换
+  ipcMain.handle('settings:set-overlay-notification', async (_event, enabled: boolean) => {
+    collector.setOverlayNotificationEnabled(enabled);
+    return true;
+  });
+
+  ipcMain.handle('settings:get-overlay-notification', async () => {
+    return collector.getOverlayNotificationEnabled();
+  });
+
+  // 测试 Notch 弹窗
+  ipcMain.handle('test:notch-alert', async () => {
+    collector.emitTestAlert();
+    return true;
+  });
+
+  // 周报/月报
+  ipcMain.handle('report:weekly', async () => {
+    return generateWeeklyReport();
+  });
+
+  ipcMain.handle('report:monthly', async (_event, year?: number, month?: number) => {
+    return generateMonthlyReport(year, month);
   });
 }
 

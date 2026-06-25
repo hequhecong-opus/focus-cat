@@ -1,4 +1,4 @@
-import { ipcMain, shell, BrowserWindow } from 'electron';
+import { ipcMain, shell, BrowserWindow, app } from 'electron';
 import { getApiKey, saveApiKey, deleteApiKey, validateApiKey } from './ai-service';
 import { getDailyReport, getRecentReports, getTimelineEntries, getHeatmapData, getTodayStats, getTimelineDistribution } from './database';
 import { generateWeeklyReport, generateMonthlyReport } from './report-scheduler';
@@ -6,13 +6,23 @@ import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 import { FocusSession } from './focus-session';
 
+// FocusSession 单例句柄（registerIpcHandlers 内创建），供 before-quit 调 dispose 清理 timer/listener
+let focusSessionInstance: FocusSession | null = null;
+
+/** before-quit 调用：清理 FocusSession 的内部 timer 与 session-tick 广播监听 */
+export function stopFocusSession(): void {
+  try { focusSessionInstance?.dispose(); } catch (e) { console.error('[ipc] focusSession dispose failed:', e); }
+  focusSessionInstance = null;
+}
+
 /**
  * 注册所有 IPC 处理器
  * 供渲染进程（React UI）调用主进程能力
  */
 export function registerIpcHandlers(collector: Collector, reportScheduler: ReportScheduler): void {
-  // Focus Session 实例（singleton）
-  const focusSession = new FocusSession();
+  // Focus Session 实例（singleton，句柄存模块级供 before-quit 清理）
+  focusSessionInstance = new FocusSession();
+  const focusSession = focusSessionInstance;
 
   // 广播 session tick 到所有渲染进程
   focusSession.on('session-tick', (state) => {
@@ -63,6 +73,10 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
   });
   // 系统能力
   ipcMain.handle('shell:open-external', async (_event, url: string) => {
+    // 仅允许 http/https，防止 file://、smb://、自定义 URI handler 被触发（XSS 可打开任意 URI）
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
+      throw new Error('blocked non-http(s) url: ' + String(url));
+    }
     await shell.openExternal(url);
     return true;
   });
@@ -198,11 +212,13 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
     return collector.getOverlayNotificationEnabled();
   });
 
-  // 测试 Notch 弹窗
-  ipcMain.handle('test:notch-alert', async () => {
-    collector.emitTestAlert();
-    return true;
-  });
+  // 测试 Notch 弹窗（仅 dev 包注册，避免生产可触发）
+  if (!app.isPackaged) {
+    ipcMain.handle('test:notch-alert', async () => {
+      collector.emitTestAlert();
+      return true;
+    });
+  }
 
   // 周报/月报
   ipcMain.handle('report:weekly', async () => {

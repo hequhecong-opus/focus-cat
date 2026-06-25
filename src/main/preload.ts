@@ -53,9 +53,11 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 通用 invoke（供新页面使用）
   invoke: (channel: string, ...args: any[]) => ipcRenderer.invoke(channel, ...args),
 
-  // 导航事件监听
+  // 导航事件监听（返回 unsubscribe，避免重复挂载累积 listener）
   onNavigate: (callback: (page: string) => void) => {
-    ipcRenderer.on('navigate', (_event, page) => callback(page));
+    const handler = (_event: unknown, page: string) => callback(page);
+    ipcRenderer.on('navigate', handler);
+    return () => { ipcRenderer.removeListener('navigate', handler); };
   },
 
   // 主题变化监听

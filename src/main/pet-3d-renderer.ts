@@ -488,6 +488,12 @@ export function buildPet3DInlineJS(params: Pet3DRendererParams): string {
 
   /** 触发蓄力动画（连接 spirit-pet morph），durationMs=蓄力时长, cb=完成回调 */
   window.__pet3DCharge = function(durationMs, cb) {
+    // 重入保护：蓄力进行中时直接拒绝新请求，避免覆盖 chargeStartTime/chargeDuration
+    // 导致旧 chargeCallback 丢失、永不触发。旧回调仍会在当前蓄力完成时执行。
+    if (isCharging) {
+      console.warn('[Pet3D] charge already in progress, ignoring new charge request');
+      return;
+    }
     isCharging = true;
     chargeStartTime = performance.now();
     chargeDuration = durationMs;

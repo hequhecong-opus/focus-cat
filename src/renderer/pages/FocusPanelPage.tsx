@@ -46,34 +46,37 @@ export function FocusPanelPage() {
 
   // Load session state and stats
   useEffect(() => {
+    // P1 修复：mounted 守卫，防止异步回调在卸载后 setState；
+    // loadData/interval 的 catch 之前静默吞错，改为 console.warn 便于排查。
+    let mounted = true;
     const loadData = async () => {
       try {
         const state = await window.focusCatApi.invoke('focus-session:get-state');
-        if (state) setSession(state);
+        if (mounted && state) setSession(state);
         const s = await window.focusCatApi.invoke('focus-session:get-stats');
-        if (s) setStats(s);
+        if (mounted && s) setStats(s);
         const flow = await window.focusCatApi.invoke('flow:get-info');
-        if (flow) setFlowInfo(flow);
-      } catch (e) { /* ignore on first load */ }
+        if (mounted && flow) setFlowInfo(flow);
+      } catch (e) { console.warn('[FocusPanel] loadData failed:', e); }
     };
     loadData();
 
     // Listen for session tick updates
     const cleanup = window.focusCatApi.onSessionTick?.((state: FocusSessionState) => {
-      setSession(state);
+      if (mounted) setSession(state);
     });
 
     // Periodic stats refresh
     const statsInterval = setInterval(async () => {
       try {
         const s = await window.focusCatApi.invoke('focus-session:get-stats');
-        if (s) setStats(s);
+        if (mounted && s) setStats(s);
         const flow = await window.focusCatApi.invoke('flow:get-info');
-        if (flow) setFlowInfo(flow);
-      } catch { /* ignore */ }
+        if (mounted && flow) setFlowInfo(flow);
+      } catch (e) { console.warn('[FocusPanel] stats refresh failed:', e); }
     }, 10000);
 
-    return () => { cleanup?.(); clearInterval(statsInterval); };
+    return () => { mounted = false; cleanup?.(); clearInterval(statsInterval); };
   }, []);
 
   const startSession = useCallback(async (minutes: number) => {
@@ -115,8 +118,10 @@ export function FocusPanelPage() {
   };
 
   // Progress for ring (0 to 1)
-  const progress = session.status === 'active' || session.status === 'paused'
-    ? session.elapsedSeconds / (session.durationMinutes * 60)
+  // P1 修复：durationMinutes=0 时分母为 0 → Infinity/NaN，ring 偏移失效。加 denom>0 守卫。
+  const denom = session.durationMinutes * 60;
+  const progress = (session.status === 'active' || session.status === 'paused') && denom > 0
+    ? session.elapsedSeconds / denom
     : 0;
 
   const ringRadius = 90;

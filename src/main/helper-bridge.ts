@@ -20,6 +20,9 @@ export class HelperBridge extends EventEmitter {
   private socketServer: net.Server | null = null;
   private clientSocket: net.Socket | null = null;
   private buffer: string = '';
+  // 模拟模式所有 timer（setInterval + 递归 setTimeout），stop() 时统一清理
+  private simTimerIds: Set<NodeJS.Timeout> = new Set();
+  private restartCount = 0;
 
   async start(): Promise<void> {
     await this.startSocketServer();
@@ -36,6 +39,8 @@ export class HelperBridge extends EventEmitter {
 
       this.socketServer = net.createServer((socket) => {
         console.log('[HelperBridge] Swift Helper connected');
+        // 覆盖旧 socket 前先 destroy，避免半开/僵尸连接泄漏
+        this.clientSocket?.destroy();
         this.clientSocket = socket;
 
         socket.on('data', (data) => this.handleData(data));
@@ -48,12 +53,19 @@ export class HelperBridge extends EventEmitter {
         });
       });
 
+      // listen 成功前 reject，成功后改仅日志（Promise 已 settle 不能再 reject）
+      let settled = false;
+      const onErr = (err: Error) => {
+        if (!settled) { settled = true; reject(err); return; }
+        console.error('[HelperBridge] server error:', err.message);
+      };
+      this.socketServer.on('error', onErr);
+
       this.socketServer.listen(SOCKET_PATH, () => {
         console.log('[HelperBridge] Socket server listening at', SOCKET_PATH);
+        settled = true;
         resolve();
       });
-
-      this.socketServer.on('error', reject);
     });
   }
 
@@ -72,6 +84,13 @@ export class HelperBridge extends EventEmitter {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
+    // spawn 失败（ENOENT/EACCES/PATH 缺失等）时 Node 抛 ERR_UNHANDLED_ERROR 致主进程崩，必须捕获
+    this.helperProcess.on('error', (err) => {
+      console.error('[HelperBridge] spawn error:', err.message, '— falling back to simulation mode');
+      this.helperProcess = null;
+      this.startSimulationMode();
+    });
+
     this.helperProcess.stdout?.on('data', (data) => {
       console.log('[SwiftHelper]', data.toString().trim());
     });
@@ -80,11 +99,23 @@ export class HelperBridge extends EventEmitter {
       console.error('[SwiftHelper ERROR]', data.toString().trim());
     });
 
-    this.helperProcess.on('exit', (code) => {
-      console.log('[HelperBridge] Swift Helper exited with code', code);
-      if (code !== 0 && code !== null) {
-        setTimeout(() => this.startHelperProcess(), 5000);
+    this.helperProcess.on('exit', (code, signal) => {
+      console.log('[HelperBridge] Swift Helper exited code=', code, 'signal=', signal);
+      this.helperProcess = null;
+      // 信号杀死（SIGKILL/SIGSEGV）时 code===null 但 signal 非空，也需重启
+      const crashed = (code !== 0 && code !== null) || (signal !== null && signal !== undefined);
+      if (!crashed) {
+        this.restartCount = 0; // 正常退出重置
+        return;
       }
+      this.restartCount += 1;
+      if (this.restartCount > 5) {
+        console.error('[HelperBridge] restart limit (5) reached, stop restarting');
+        return;
+      }
+      // 指数退避，上限 30s，避免崩溃循环每 5s 永久重试
+      const delay = Math.min(5000 * this.restartCount, 30000);
+      setTimeout(() => this.startHelperProcess(), delay);
     });
   }
 
@@ -112,7 +143,7 @@ export class HelperBridge extends EventEmitter {
     let lastApp = simulatedApps[0];
 
     // 模拟窗口焦点事件（每 3 秒）
-    setInterval(() => {
+    this.simTimerIds.add(setInterval(() => {
       const currentApp = simulatedApps[currentAppIndex];
       const event: WindowFocusEvent = {
         timestamp: Date.now(),
@@ -121,10 +152,10 @@ export class HelperBridge extends EventEmitter {
         bundleId: currentApp.bundleId,
       };
       this.emit('window_focus', event);
-    }, 3000);
+    }, 3000));
 
     // 模拟键盘节奏事件（每 5 秒）
-    setInterval(() => {
+    this.simTimerIds.add(setInterval(() => {
       const currentApp = simulatedApps[currentAppIndex];
       const isDeepWork = ['com.microsoft.VSCode', 'com.apple.Terminal'].includes(currentApp.bundleId);
       const event: KeyboardRhythmEvent = {
@@ -133,12 +164,12 @@ export class HelperBridge extends EventEmitter {
         intervalMs: isDeepWork ? Math.floor(Math.random() * 200) + 50 : Math.floor(Math.random() * 1000) + 500,
       };
       this.emit('keyboard_rhythm', event);
-    }, 5000);
+    }, 5000));
 
     // 模拟 App 切换事件（随机 10-30 秒）
     const scheduleSwitch = () => {
       const delayMs = (Math.floor(Math.random() * 20) + 10) * 1000;
-      setTimeout(() => {
+      this.simTimerIds.add(setTimeout(() => {
         const previousApp = simulatedApps[currentAppIndex];
         currentAppIndex = (currentAppIndex + 1) % simulatedApps.length;
         const nextApp = simulatedApps[currentAppIndex];
@@ -153,12 +184,12 @@ export class HelperBridge extends EventEmitter {
         this.emit('app_switch', event);
         lastApp = nextApp;
         scheduleSwitch();
-      }, delayMs);
+      }, delayMs));
     };
     scheduleSwitch();
 
     // 模拟鼠标活动事件（每 10 秒）
-    setInterval(() => {
+    this.simTimerIds.add(setInterval(() => {
       const event: MouseActivityEvent = {
         timestamp: Date.now(),
         movePixels: Math.floor(Math.random() * 5000) + 500,
@@ -167,7 +198,7 @@ export class HelperBridge extends EventEmitter {
         scrollDeltaY: Math.floor(Math.random() * 500),
       };
       this.emit('mouse_activity', event);
-    }, 10000);
+    }, 10000));
 
     // 模拟浏览器 URL 事件（每 15 秒，仅当在 Chrome 时）
     const simulatedUrls = [
@@ -177,7 +208,7 @@ export class HelperBridge extends EventEmitter {
       { url: 'https://weibo.com/feed', domain: 'weibo.com' },
     ];
     let urlIndex = 0;
-    setInterval(() => {
+    this.simTimerIds.add(setInterval(() => {
       const currentApp = simulatedApps[currentAppIndex];
       if (currentApp.bundleId === 'com.google.Chrome') {
         const simUrl = simulatedUrls[urlIndex % simulatedUrls.length];
@@ -191,10 +222,10 @@ export class HelperBridge extends EventEmitter {
         };
         this.emit('browser_url', event);
       }
-    }, 15000);
+    }, 15000));
 
     // 模拟系统状态事件（每 30 秒）
-    setInterval(() => {
+    this.simTimerIds.add(setInterval(() => {
       const event: SystemStateEvent = {
         timestamp: Date.now(),
         idleSeconds: Math.floor(Math.random() * 10),
@@ -204,7 +235,7 @@ export class HelperBridge extends EventEmitter {
         micInUse: false,
       };
       this.emit('system_state', event);
-    }, 30000);
+    }, 30000));
 
     console.log('[HelperBridge] Simulation mode started (all signal sources)');
   }
@@ -226,6 +257,12 @@ export class HelperBridge extends EventEmitter {
   }
 
   stop(): void {
+    // 清理模拟模式所有 timer，避免 stop 后继续向已停 bridge emit 事件
+    for (const id of this.simTimerIds) {
+      clearInterval(id);
+      clearTimeout(id);
+    }
+    this.simTimerIds.clear();
     if (this.helperProcess) {
       this.helperProcess.kill('SIGTERM');
       this.helperProcess = null;

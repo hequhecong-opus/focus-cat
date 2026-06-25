@@ -24,6 +24,8 @@ export class ReportScheduler {
   private taskMonitor: AgentTaskMonitor | null = null;
   /** 今日是否已生成日报（避免重复） */
   private todayReportGenerated: boolean = false;
+  /** 报告生成进行中锁：防止 cron 20:00 + idle 60s 并发触发两次 LLM + DB 写入 */
+  private reportInFlight: boolean = false;
   /** 用户空闲秒数（由外部注入） */
   private currentIdleSeconds: number = 0;
   /** idle 触发检测定时器 */
@@ -34,6 +36,8 @@ export class ReportScheduler {
   private static readonly MIN_DATA_EVENTS = 50;
   /** 周级清理 cron */
   private cleanupCronJob: cron.ScheduledTask | null = null;
+  /** 每日零点重置 todayReportGenerated 的 cron */
+  private resetCronJob: cron.ScheduledTask | null = null;
 
   /** 注入 AgentTask 监控器（供日报使用） */
   setTaskMonitor(monitor: AgentTaskMonitor): void {
@@ -45,7 +49,7 @@ export class ReportScheduler {
 
     // Fallback: 每天 20:00 兜底生成当日日报
     this.cronJob = cron.schedule('0 20 * * *', () => {
-      this.generateTodayReport();
+      this.generateTodayReport().catch(e => console.error('[ReportScheduler] 20:00 cron report error:', e));
     });
 
     // 每 60 秒检测一次 idle 状态，满足条件时动态触发
@@ -54,15 +58,20 @@ export class ReportScheduler {
     }, 60 * 1000);
 
     // 每日零点重置 todayReportGenerated 标记
-    cron.schedule('0 0 * * *', () => {
+    this.resetCronJob = cron.schedule('0 0 * * *', () => {
       this.todayReportGenerated = false;
+      this.reportInFlight = false;
     });
 
     // 每周日凌晨 3:00 运行数据清理（聚合归档 30 天前的高频原始事件）
     this.cleanupCronJob = cron.schedule('0 3 * * 0', () => {
       console.log('[ReportScheduler] Weekly data cleanup triggered');
-      const result = runDataCleanup();
-      console.log(`[ReportScheduler] Cleanup done: ${result.archivedDays} days archived, ${result.deletedRows} rows deleted`);
+      try {
+        const result = runDataCleanup();
+        console.log(`[ReportScheduler] Cleanup done: ${result.archivedDays} days archived, ${result.deletedRows} rows deleted`);
+      } catch (e) {
+        console.error('[ReportScheduler] Weekly data cleanup failed:', e);
+      }
     });
 
     console.log('[ReportScheduler] Scheduled: dynamic idle trigger + 20:00 fallback + weekly cleanup');
@@ -72,6 +81,10 @@ export class ReportScheduler {
     if (this.cronJob) {
       this.cronJob.stop();
       this.cronJob = null;
+    }
+    if (this.resetCronJob) {
+      this.resetCronJob.stop();
+      this.resetCronJob = null;
     }
     if (this.cleanupCronJob) {
       this.cleanupCronJob.stop();
@@ -104,20 +117,38 @@ export class ReportScheduler {
       const windowEvents = getWindowEvents(todayStart, todayEnd);
       if (windowEvents.length >= ReportScheduler.MIN_DATA_EVENTS) {
         console.log(`[ReportScheduler] Idle trigger: ${this.currentIdleSeconds}s idle, ${windowEvents.length} events`);
-        this.generateTodayReport();
+        this.generateTodayReport().catch(e => console.error('[ReportScheduler] idle trigger report error:', e));
       }
     }
   }
 
   /** 手动触发生成日报，默认今天，可指定日期（YYYY-MM-DD） */
   async generateTodayReport(dateStr?: string): Promise<void> {
-    const target = dateStr ? parseDateStr(dateStr) : new Date();
-    const formattedDate = dateStr || formatDateStr(target);
+    // Dedup：今日日报已生成则直接返回（避免 17:00-23:59 idle 60s 重复触发）
+    if (!dateStr && this.todayReportGenerated) {
+      console.log('[ReportScheduler] Today report already generated, skipping');
+      return;
+    }
+    // In-flight 锁：防止 cron 20:00 + idle 60s 在 LLM ~30s 运行期间并发触发两次报告
+    if (this.reportInFlight) {
+      console.log('[ReportScheduler] Report generation in flight, skipping');
+      return;
+    }
+    this.reportInFlight = true;
+    try {
+      const target = dateStr ? parseDateStr(dateStr) : new Date();
+      const formattedDate = dateStr || formatDateStr(target);
 
-    const startOfDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
-    const endOfDay = startOfDay + 24 * 60 * 60 * 1000;
+      const startOfDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+      const endOfDay = startOfDay + 24 * 60 * 60 * 1000;
 
-    await this.generateReportForRange(formattedDate, startOfDay, endOfDay);
+      await this.generateReportForRange(formattedDate, startOfDay, endOfDay);
+    } catch (error) {
+      // 失败时仅记录，不抛出（cron/idle 调用方已有 .catch）；下次触发可重试
+      console.error('[ReportScheduler] generateTodayReport failed:', error);
+    } finally {
+      this.reportInFlight = false;
+    }
   }
 
   private async generateReportForRange(dateStr: string, startTs: number, endTs: number): Promise<void> {
@@ -168,6 +199,8 @@ export class ReportScheduler {
     // 跳过本地 generateDailyReport。报告写入 friday historical-notes（focus-cat 前端回显留后续 polish）。
     if (process.env.FRIDAY_DAILY_REPORT_MIGRATED === 'true') {
       await this.publishDailyReportEvent(dateStr);
+      // 标记今日已生成，避免 17:00-23:59 idle 60s 重复推 friday 事件
+      this.todayReportGenerated = true;
       console.log(`[ReportScheduler] Daily report delegated to friday (A-form) for ${dateStr}`);
       return;
     }
@@ -535,7 +568,7 @@ function summarizeBrowsing(urlEvents: Array<{ domain: string; timestamp: number 
 
   for (const event of urlEvents) {
     domainCounts[event.domain] = (domainCounts[event.domain] || 0) + 1;
-    const isEntertainment = ENTERTAINMENT_DOMAINS.some(d => event.domain.includes(d));
+    const isEntertainment = ENTERTAINMENT_DOMAINS.some(d => event.domain === d || event.domain.endsWith('.' + d));
     if (isEntertainment) {
       entertainmentVisits++;
     } else {

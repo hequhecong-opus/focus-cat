@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AgentTaskAnalysis, AgentTaskEntry, AgentTaskDetail, ProjectTaskGroup,
   AgentTaskSummary,
@@ -42,12 +42,14 @@ export function AgentTaskPage() {
   const [filterProject, setFilterProject] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [view, setView] = useState<ViewMode>('list');
+  // mounted 守卫：防止卸载后异步回调再 setState 触发 React 警告/内存泄漏。
+  const mountedRef = useRef(true);
 
   // 快速加载：不走 LLM，先拿到常规数据（任务数/状态/时长）秒级渲染。
   const loadFastSummary = useCallback(async () => {
     try {
       const summary = await window.focusCatApi.getAgentTaskSummary();
-      setFastSummary(summary);
+      if (mountedRef.current) setFastSummary(summary);
     } catch (error) {
       console.error('Failed to load agent task summary:', error);
     }
@@ -55,28 +57,37 @@ export function AgentTaskPage() {
 
   // 完整加载：含 LLM 项目归类 + 每日产能。后台异步，不阻塞首屏。
   const loadData = useCallback(async () => {
+    if (!mountedRef.current) return;
     setRefreshing(true);
-    // 防御看门狗：主进程 LLM 已有 20s 超时，这里再兜底 30s 强制解除按钮禁用，
-    // 确保极端情况下"刷新"按钮不会永久卡在"刷新中..."。
-    const watchdog = setTimeout(() => setRefreshing(false), 30000);
+    // 防御看门狗：主进程 LLM 已有 20s 超时，这里再兜底 60s 强制解除按钮禁用（须 > 30s 轮询间隔，
+    // 否则会与下一次轮询重叠造成 refreshing 抖动），确保极端情况下"刷新"按钮不会永久卡住。
+    const watchdog = setTimeout(() => { if (mountedRef.current) setRefreshing(false); }, 60000);
     try {
-      const [a, d] = await Promise.all([
+      // P1 修复：用 allSettled 独立处理每个结果，单点 reject 不再丢另一个的有效数据；
+      // 结果为 null/undefined 时不覆盖已有缓存值。
+      const [aRes, dRes] = await Promise.allSettled([
         window.focusCatApi.getAgentTaskAnalysis(),
         window.focusCatApi.getAgentTaskDailyAnalysis(14),
       ]);
-      setAnalysis(a);
-      setDailyAnalysis(d);
-      const now = Date.now();
-      setCachedAt(now);
-      // 持久化缓存，供下次进入时即时渲染
-      saveAgentTaskCache(a, d, now);
-      // 完整数据已到，快速摘要不再需要
-      setFastSummary(null);
+      if (aRes.status === 'rejected') console.error('Failed to load agent task analysis:', aRes.reason);
+      if (dRes.status === 'rejected') console.error('Failed to load agent task daily analysis:', dRes.reason);
+      if (!mountedRef.current) return;
+      const a = aRes.status === 'fulfilled' ? aRes.value : undefined;
+      const d = dRes.status === 'fulfilled' ? dRes.value : undefined;
+      if (a) setAnalysis(a);
+      if (d) setDailyAnalysis(d);
+      // 两份数据都有效时才刷新缓存时间 + 持久化 + 清掉快速摘要
+      if (a && d) {
+        const now = Date.now();
+        setCachedAt(now);
+        saveAgentTaskCache(a, d, now);
+        setFastSummary(null);
+      }
     } catch (error) {
       console.error('Failed to load agent task analysis:', error);
     } finally {
       clearTimeout(watchdog);
-      setRefreshing(false);
+      if (mountedRef.current) setRefreshing(false);
     }
   }, []);
 
@@ -85,8 +96,19 @@ export function AgentTaskPage() {
     if (!cache) loadFastSummary();
     // 后台异步拉完整分析（含 LLM），30s 轮询保持新鲜。
     loadData();
-    const timer = setInterval(() => loadData(), 30000);
-    return () => clearInterval(timer);
+    // P1 修复：页面隐藏时跳过轮询，避免无谓 LLM 调用（getAgentTaskAnalysis 走 LLM，耗时不菲）；
+    // 切回可见时立即拉一次以快速恢复新鲜度。
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      loadData();
+    }, 30000);
+    const onVisible = () => { if (!document.hidden) loadData(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      mountedRef.current = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [loadData, loadFastSummary, cache]);
 
   // 渲染优先级：完整分析（缓存或已加载）> 快速摘要（无 LLM）> 骨架屏（啥都没有）
@@ -643,16 +665,16 @@ function TaskList({
   expandedTaskId: string | null;
   onToggleExpand: (taskId: string) => void;
 }) {
-  // 按开始时间倒序
-  const sorted = [...tasks].sort((a, b) => {
-    const timeA = new Date(a.startTime.replace(' ', 'T')).getTime() || 0;
-    const timeB = new Date(b.startTime.replace(' ', 'T')).getTime() || 0;
-    return timeB - timeA;
-  });
-
   // P1-AGENT-01: 按天分组（"今天 / 昨天 / MM-DD"），与时间线/热力图心智一致。
   // 默认全部展开；用户可点击 header 折叠。
+  // P1 修复：把 sort 搬进 useMemo 内部并以 [tasks] 为依赖——
+  // 之前 `sorted` 每次渲染都是新数组引用，导致 useMemo([sorted]) 每次都重算。
   const groups = React.useMemo(() => {
+    const sorted = [...tasks].sort((a, b) => {
+      const timeA = new Date(a.startTime.replace(' ', 'T')).getTime() || 0;
+      const timeB = new Date(b.startTime.replace(' ', 'T')).getTime() || 0;
+      return timeB - timeA;
+    });
     const map = new Map<string, AgentTaskEntry[]>();
     for (const t of sorted) {
       const d = (t.startTime || '').slice(0, 10); // YYYY-MM-DD
@@ -661,7 +683,7 @@ function TaskList({
     }
     // Map insertion order = sorted order; date keys降序
     return Array.from(map.entries());
-  }, [sorted]);
+  }, [tasks]);
 
   const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set());
   const toggleCollapse = (d: string) => {

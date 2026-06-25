@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 interface HeatmapCell { date: string; hour: number; count: number; }
 
@@ -8,16 +8,30 @@ export function HeatmapPage() {
   const [heatmapData, setHeatmapData] = useState<HeatmapCell[]>([]);
   const [totalStats, setTotalStats] = useState({ eventCount: 0, focusMinutes: 0, activeDays: 0, dailyAvg: 0 });
   const [loading, setLoading] = useState(true);
+  // P1 修复：之前只有 try/finally 没 catch，错误被吞；加 error 状态供 UI 反馈。
+  const [error, setError] = useState<string | null>(null);
+  // P1 修复：快速改日期时多次 in-flight 请求会竞态，旧结果覆盖新结果。
+  // 用版本号只接受最新一次请求的结果。
+  const loadVersionRef = useRef(0);
 
   const loadData = useCallback(async () => {
+    const version = ++loadVersionRef.current;
     setLoading(true);
+    setError(null);
     try {
       const startTs = new Date(startDate + 'T00:00:00').getTime();
       const endTs = new Date(endDate + 'T23:59:59.999').getTime();
+      // P1 修复：日期清空/非法 → NaN ts 传给 IPC，这里兜底。
+      if (Number.isNaN(startTs) || Number.isNaN(endTs)) {
+        setError('日期无效，请重新选择日期范围');
+        return;
+      }
       const [data, stats] = await Promise.all([
         window.focusCatApi.getHeatmapData(startTs, endTs),
         window.focusCatApi.getTodayStats(startTs, endTs),
       ]);
+      // 只接受最新一次的结果，避免快速改日期时旧请求覆盖新请求。
+      if (version !== loadVersionRef.current) return;
       setHeatmapData(data);
       const uniqueDates = new Set(data.map(d => d.date));
       const activeDays = uniqueDates.size;
@@ -27,7 +41,13 @@ export function HeatmapPage() {
         activeDays,
         dailyAvg: activeDays > 0 ? Math.round(stats.insightCount / activeDays) : 0,
       });
-    } finally { setLoading(false); }
+    } catch (e) {
+      if (version !== loadVersionRef.current) return;
+      console.error('[HeatmapPage] loadData failed:', e);
+      setError('热力图数据加载失败，请重试');
+    } finally {
+      if (version === loadVersionRef.current) setLoading(false);
+    }
   }, [startDate, endDate]);
 
   useEffect(() => { loadData(); }, [loadData]);
@@ -52,7 +72,14 @@ export function HeatmapPage() {
         <div className="stat-item"><div className="stat-value">{totalStats.dailyAvg}</div><div className="stat-label">日均记录</div></div>
       </div>
 
-      {loading ? <div className="loading-state">加载中...</div> : (
+      {error ? (
+        <div className="empty-state">
+          <div className="empty-emoji">⚠️</div>
+          <p>热力图加载失败</p>
+          <p className="empty-hint">{error}</p>
+          <button className="filter-btn" onClick={loadData}>重试</button>
+        </div>
+      ) : loading ? <div className="loading-state">加载中...</div> : (
         <div className="heatmap-container">
           <div className="heatmap-header">
             <h3>时段记录</h3>

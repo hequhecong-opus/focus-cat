@@ -99,9 +99,14 @@ export function SetupPage({ onComplete }: SetupPageProps) {
           <a
             className="link-text"
             href="#"
-            onClick={(e) => {
+            onClick={async (e) => {
               e.preventDefault();
-              window.focusCatApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
+              // P1 修复：openExternal 是 IPC，可能 reject（如未注册 handler），加 try/catch。
+              try {
+                await window.focusCatApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
+              } catch (err) {
+                console.error('[Setup] openExternal failed:', err);
+              }
             }}
           >
             没有 API Key？点此获取 →

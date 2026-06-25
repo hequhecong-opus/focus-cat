@@ -152,7 +152,15 @@ interface DayAnalysisInput {
 
 /** 生成 AI 日报（两阶段：Stage 1 flash 分时段预分析 + Stage 2 plus 全局整合） */
 export async function generateDailyReport(input: DayAnalysisInput): Promise<DailyReport> {
-  const apiKey = await getApiKey();
+  // getApiKey 内部调用 keytar.getPassword，锁定的 Keychain 会抛错；
+  // 放在 try 外会导致整个函数 reject 且调用方无 catch。此处防御性捕获，失败走降级。
+  let apiKey: string | null = null;
+  try {
+    apiKey = await getApiKey();
+  } catch (e) {
+    console.warn('[AIService] getApiKey failed, using fallback report:', e);
+    apiKey = null;
+  }
   if (!apiKey) {
     return generateFallbackReport(input);
   }
@@ -176,16 +184,23 @@ export async function generateDailyReport(input: DayAnalysisInput): Promise<Dail
     const client = createClient(apiKey);
     const prompt = buildDailyReportPrompt({ ...input, periodAnalyses });
 
-    const response = await client.chat.completions.create({
-      model: 'qwen3.7-plus',
-      messages: [
-        { role: 'system', content: DAILY_REPORT_SYSTEM_PROMPT },
-        { role: 'user', content: prompt },
-      ],
-      max_tokens: 2500,
-      temperature: 0.7,
-      extra_body: { enable_thinking: false },
-    } as any);
+    const response = await withTimeout(
+      client.chat.completions.create({
+        model: 'qwen3.7-plus',
+        messages: [
+          { role: 'system', content: DAILY_REPORT_SYSTEM_PROMPT },
+          { role: 'user', content: prompt },
+        ],
+        max_tokens: 2500,
+        temperature: 0.7,
+        extra_body: { enable_thinking: false },
+      } as any),
+      45000,
+      'generateDailyReport',
+    );
+    if (!response) {
+      return generateFallbackReport(input);
+    }
 
     const content = response.choices[0]?.message?.content || '';
     const report = parseAiReportResponse(content, input);
@@ -295,16 +310,23 @@ ${insightLines}
 
 要求：基于数据说话；productivityScore 1-10；interruptionDetail 仅记录有恢复成本的语义打断。`;
 
-  const response = await client.chat.completions.create({
-    model: 'qwen3.6-flash',
-    messages: [
-      { role: 'system', content: '你是工作时段预分析助手。只输出严格 JSON，不要任何额外文本。' },
-      { role: 'user', content: prompt },
-    ],
-    max_tokens: 600,
-    temperature: 0.4,
-    extra_body: { enable_thinking: false },
-  } as any);
+  const response = await withTimeout(
+    client.chat.completions.create({
+      model: 'qwen3.6-flash',
+      messages: [
+        { role: 'system', content: '你是工作时段预分析助手。只输出严格 JSON，不要任何额外文本。' },
+        { role: 'user', content: prompt },
+      ],
+      max_tokens: 600,
+      temperature: 0.4,
+      extra_body: { enable_thinking: false },
+    } as any),
+    45000,
+    'generatePeriodPreAnalysis',
+  );
+  if (!response) {
+    return parsePeriodPreAnalysis('', periodLabel);
+  }
 
   const content = response.choices[0]?.message?.content || '';
   return parsePeriodPreAnalysis(content, periodLabel);
@@ -587,14 +609,15 @@ function parseAiReportResponse(content: string, input: DayAnalysisInput): DailyR
 }
 
 function normalizeDimensionScores(raw: any): DailyReport['dimensionScores'] | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const keys: Array<keyof NonNullable<DailyReport['dimensionScores']>> = [
     'deepProductivity', 'attentionHealth', 'aiCollabEfficiency', 'workPace', 'communicationQuality',
   ];
   const result: any = {};
   for (const k of keys) {
     const v = raw[k];
-    if (!v || typeof v !== 'object') {
+    // 数组也是 object，需排除否则 v.score 为 undefined 静默默认
+    if (!v || typeof v !== 'object' || Array.isArray(v)) {
       result[k] = { score: 5, trend: '→', detail: '数据不足' } as DimensionScore;
       continue;
     }
@@ -834,16 +857,23 @@ export async function evaluateFlowState(context: FlowEvalContext): Promise<FlowE
     const client = createClient(apiKey);
     const prompt = buildFlowEvalPrompt(context);
 
-    const response = await client.chat.completions.create({
-      model: 'qwen3.6-flash',
-      messages: [
-        { role: 'system', content: FLOW_EVAL_SYSTEM_PROMPT },
-        { role: 'user', content: prompt },
-      ],
-      max_tokens: 400,
-      temperature: 0.3,
-      extra_body: { enable_thinking: false },
-    } as any);
+    const response = await withTimeout(
+      client.chat.completions.create({
+        model: 'qwen3.6-flash',
+        messages: [
+          { role: 'system', content: FLOW_EVAL_SYSTEM_PROMPT },
+          { role: 'user', content: prompt },
+        ],
+        max_tokens: 400,
+        temperature: 0.3,
+        extra_body: { enable_thinking: false },
+      } as any),
+      45000,
+      'evaluateFlowState',
+    );
+    if (!response) {
+      return buildFallbackEvalResult(context);
+    }
 
     const content = response.choices[0]?.message?.content || '';
     return parseFlowEvalResponse(content, context);
@@ -855,12 +885,15 @@ export async function evaluateFlowState(context: FlowEvalContext): Promise<FlowE
 
 // ── friday 迁移路径（P1-T1/T2，灰度默认关）──
 // FRIDAY_INFERENCE_URL 默认 http://localhost:8090；friday 不可达/失败 → 返回 null，调用方走规则降级。
-const FRIDAY_INFERENCE_URL = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
+// 每次调用时读取 env，避免模块加载时缓存（与 cat-advisor.ts / report-scheduler.ts 行为一致）。
+function getFridayInferenceUrl(): string {
+  return process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
+}
 
 /** 心流评估 → friday C4 /api/inference/flow-evaluate（migration-plan §3） */
 async function callFridayFlowEval(context: FlowEvalContext): Promise<FlowEvalResult | null> {
   try {
-    const res = await fetch(`${FRIDAY_INFERENCE_URL}/api/inference/flow-evaluate`, {
+    const res = await fetch(`${getFridayInferenceUrl()}/api/inference/flow-evaluate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(context),
@@ -879,7 +912,7 @@ async function callFridayFlowEval(context: FlowEvalContext): Promise<FlowEvalRes
 /** AgentTask 归类 → friday C6 /api/inference/classify-tasks（migration-plan §5） */
 async function callFridayClassifyTasks(taskSummaries: string[]): Promise<TaskClassification[] | null> {
   try {
-    const res = await fetch(`${FRIDAY_INFERENCE_URL}/api/inference/classify-tasks`, {
+    const res = await fetch(`${getFridayInferenceUrl()}/api/inference/classify-tasks`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ taskSummaries }),

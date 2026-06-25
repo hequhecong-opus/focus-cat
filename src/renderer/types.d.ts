@@ -33,7 +33,11 @@ interface FocusCatApi {
   getYesterdaySuggestions: () => Promise<Array<{ action: string; reason: string; expectedEffect: string; verificationCondition?: string }>>;
   saveDayGoals: (goals: string[]) => Promise<boolean>;
   invoke: (channel: string, ...args: any[]) => Promise<any>;
-  onNavigate: (callback: (page: string) => void) => void;
+  // 导航事件监听（返回 unsubscribe，避免重复挂载累积 listener）
+  onNavigate: (callback: (page: string) => void) => () => void;
+  // 主题：跟随系统深色/亮色
+  getTheme: () => Promise<boolean>;
+  onThemeChange: (callback: (isDark: boolean) => void) => () => void;
   onSessionTick?: (callback: (state: FocusSessionState) => void) => (() => void) | undefined;
   // 灵宠等级
   getPetLevel?: () => Promise<{ level: number; spec: any }>;

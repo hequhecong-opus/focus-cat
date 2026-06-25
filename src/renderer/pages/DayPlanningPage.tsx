@@ -26,36 +26,54 @@ export function DayPlanningPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadYesterdaySuggestions();
+    // P1 修复：mounted 守卫，防止卸载后 setState。
+    let mounted = true;
+    loadYesterdaySuggestions(mounted);
+    return () => { mounted = false; };
   }, []);
 
-  async function loadYesterdaySuggestions() {
+  async function loadYesterdaySuggestions(mounted = true) {
     try {
       const data = await window.focusCatApi.invoke('day-planning:yesterday-suggestions');
-      if (data && Array.isArray(data)) {
+      if (mounted && data && Array.isArray(data)) {
         setSuggestions(data.slice(0, 3));
       }
     } catch (e) {
       console.error('Failed to load suggestions:', e);
     } finally {
-      setLoading(false);
+      if (mounted) setLoading(false);
+    }
+  }
+
+  // P1 修复：保存 goals 带 try/catch，失败时回滚到保存前状态，避免 UI 与持久层不一致。
+  async function saveGoalsWithRollback(next: string[], rollbackTo: string[]) {
+    try {
+      await window.focusCatApi.invoke('day-planning:save-goals', next);
+    } catch (e) {
+      console.error('[DayPlanning] save-goals failed:', e);
+      setGoals(rollbackTo);
     }
   }
 
   function addGoal() {
     const trimmed = newGoal.trim();
-    if (trimmed && goals.length < 5) {
-      setGoals([...goals, trimmed]);
-      setNewGoal('');
-      // Persist goals via IPC
-      window.focusCatApi.invoke('day-planning:save-goals', [...goals, trimmed]);
-    }
+    if (!trimmed || goals.length >= 5) return;
+    setNewGoal('');
+    // P1 修复：用函数式更新读取最新 goals，避免连续两次添加因闭包过期丢掉前一条。
+    setGoals(prev => {
+      if (prev.length >= 5) return prev;
+      const next = [...prev, trimmed];
+      void saveGoalsWithRollback(next, prev);
+      return next;
+    });
   }
 
   function removeGoal(index: number) {
-    const updated = goals.filter((_, i) => i !== index);
-    setGoals(updated);
-    window.focusCatApi.invoke('day-planning:save-goals', updated);
+    setGoals(prev => {
+      const next = prev.filter((_, i) => i !== index);
+      void saveGoalsWithRollback(next, prev);
+      return next;
+    });
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {

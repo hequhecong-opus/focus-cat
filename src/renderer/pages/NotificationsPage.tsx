@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { NotificationRecord } from '../../shared/types';
 
 /**
@@ -13,6 +13,13 @@ export function NotificationsPage() {
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  // P1 修复：用户反馈（操作失败提示）+ mounted 守卫。
+  const [notice, setNotice] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const refresh = useCallback(async () => {
     const api = window.focusCatApi;
@@ -22,12 +29,13 @@ export function NotificationsPage() {
         api.listNotifications({ limit: 200, onlyUnread: filter === 'unread' }),
         api.getUnreadNotificationCount ? api.getUnreadNotificationCount() : Promise.resolve(0),
       ]);
+      if (!mountedRef.current) return;
       setItems(list);
       setUnread(count);
     } catch (e) {
       console.warn('[NotificationsPage] refresh failed:', e);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [filter]);
 
@@ -45,25 +53,34 @@ export function NotificationsPage() {
   }, [refresh]);
 
   const handleMarkRead = async (id: number) => {
-    await window.focusCatApi?.markNotificationRead?.(id);
-    refresh();
+    try {
+      await window.focusCatApi?.markNotificationRead?.(id);
+      refresh();
+    } catch (e) {
+      console.warn('[NotificationsPage] markRead failed:', e);
+      setNotice('标记已读失败');
+    }
   };
 
   const handleMarkAllRead = async () => {
-    await window.focusCatApi?.markAllNotificationsRead?.();
-    refresh();
+    try {
+      await window.focusCatApi?.markAllNotificationsRead?.();
+      refresh();
+    } catch (e) {
+      console.warn('[NotificationsPage] markAllRead failed:', e);
+      setNotice('全部已读失败');
+    }
   };
 
   const handleClear = async () => {
-    if (filter === 'unread') {
-      // 未读视图下只清已读无意义，直接清全部（带确认）
-      if (!confirm('清空所有通知历史？此操作不可撤销。')) return;
+    if (!confirm('清空所有通知历史？此操作不可撤销。')) return;
+    try {
       await window.focusCatApi?.clearNotifications?.(false);
-    } else {
-      if (!confirm('清空所有通知历史？此操作不可撤销。')) return;
-      await window.focusCatApi?.clearNotifications?.(false);
+      refresh();
+    } catch (e) {
+      console.warn('[NotificationsPage] clear failed:', e);
+      setNotice('清空失败');
     }
-    refresh();
   };
 
   return (
@@ -72,6 +89,10 @@ export function NotificationsPage() {
       <p className="page-subtitle">
         friday 推送的历史通知{unread > 0 ? ` · ${unread} 条未读` : ''}
       </p>
+
+      {notice && (
+        <p className="setting-message" style={{ color: 'var(--fc-danger, #f44336)' }}>{notice}</p>
+      )}
 
       <div className="notif-toolbar">
         <div className="notif-tabs">

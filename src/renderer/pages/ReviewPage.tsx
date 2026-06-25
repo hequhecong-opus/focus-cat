@@ -9,7 +9,6 @@ const TABS: Array<{ id: ReviewTab; label: string }> = [
   { id: 'agent-tasks', label: 'Agent 任务' },
 ];
 
-// 延迟导入避免循环依赖
 import { TodayPage } from './TodayPage';
 import { TimelinePage } from './TimelinePage';
 import { HeatmapPage } from './HeatmapPage';

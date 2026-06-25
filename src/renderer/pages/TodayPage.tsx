@@ -15,10 +15,15 @@ export function TodayPage() {
   const [heatmapData, setHeatmapData] = useState<Array<{ date: string; hour: number; count: number }>>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  // P1 修复：loadData/handleGenerate 之前只有 try/finally 无 catch，错误被静默吞掉。
+  const [error, setError] = useState<string | null>(null);
+  const [genMessage, setGenMessage] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(todayDateStr());
 
   const loadData = useCallback(async () => {
     try {
+      setError(null);
+      // P1 修复：日期范围在每次调用时重新计算（非闭包捕获），跨过午夜后轮询自然查"今天"而非"昨天"。
       const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
       const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
       const threeDaysAgo = new Date(todayStart); threeDaysAgo.setDate(threeDaysAgo.getDate() - 2);
@@ -31,6 +36,9 @@ export function TodayPage() {
       setStats(statsResult);
       setReport(reportsResult.length > 0 ? reportsResult[0] : null);
       setHeatmapData(heatResult);
+    } catch (e) {
+      console.error('[TodayPage] loadData failed:', e);
+      setError('数据加载失败，请稍后重试');
     } finally { setLoading(false); }
   }, []);
 
@@ -38,11 +46,16 @@ export function TodayPage() {
 
   const handleGenerate = async () => {
     setGenerating(true);
+    setGenMessage('');
     try {
       const dateParam = selectedDate !== todayDateStr() ? selectedDate : undefined;
       await window.focusCatApi.generateReportNow(dateParam);
       const rpts = await window.focusCatApi.getRecentReports(1);
       if (rpts.length > 0) setReport(rpts[0]);
+      setGenMessage('日报已生成 ✅');
+    } catch (e) {
+      console.error('[TodayPage] generateReport failed:', e);
+      setGenMessage('日报生成失败，请重试');
     } finally { setGenerating(false); }
   };
 
@@ -51,6 +64,12 @@ export function TodayPage() {
   return (
     <div>
       <h1 className="page-title">今日概览</h1>
+      {error && (
+        <div className="empty-state" style={{ padding: 12 }}>
+          <p style={{ color: 'var(--fc-danger, #f44336)' }}>{error}</p>
+          <button className="btn-small" onClick={() => loadData()}>重试</button>
+        </div>
+      )}
       <div className="today-hero">
         <div className="today-hero-emoji">🐱</div>
         <div>
@@ -80,6 +99,7 @@ export function TodayPage() {
               ) : '生成日报'}
             </button>
           </div>
+          {genMessage && <p className="setting-message" style={{ marginTop: 8 }}>{genMessage}</p>}
         </div>
         <p className="today-overview-text">{report ? report.narrative : '数据收集中，稍后自动生成工作概览'}</p>
         {/* REV-TODAY-04 fix: stats-row marginTop 从 16 → 24，与上方 narrative 留呼吸感。 */}

@@ -96,6 +96,11 @@ function DistributionBoard({ getTimeRange }: { getTimeRange: () => [number, numb
     setError(null);
     try {
       const [s, e] = getTimeRange();
+      // P1 修复：日期被清空时 new Date('T00:00:00').getTime() 为 NaN，会传给 IPC，这里兜底。
+      if (Number.isNaN(s) || Number.isNaN(e)) {
+        setError('日期无效，请重新选择日期范围');
+        return;
+      }
       const [d, st] = await Promise.all([
         window.focusCatApi.getTimelineDistribution(s, e),
         window.focusCatApi.getTodayStats(s, e),
@@ -122,7 +127,8 @@ function DistributionBoard({ getTimeRange }: { getTimeRange: () => [number, numb
       </div>
     );
   }
-  if (!dist || dist.totals.insightCount === 0) {
+  // P1 修复：dist 子字段做可选链，防止后端返回结构漂移时整页崩溃。
+  if (!dist || (dist.totals?.insightCount ?? 0) === 0) {
     return (
       <div className="empty-state">
         <div className="empty-emoji">📭</div>
@@ -136,14 +142,14 @@ function DistributionBoard({ getTimeRange }: { getTimeRange: () => [number, numb
     : category === 'project' ? dist.projectDistribution
     : dist.workModeDistribution;
 
-  const multiDay = dist.dailyHistogram.length > 1;
+  const multiDay = (dist.dailyHistogram?.length ?? 0) > 1;
 
   return (
     <div>
       {stats && (
         <div className="stats-row">
-          <div className="stat-item"><div className="stat-value">{dist.totals.insightCount}</div><div className="stat-label">记录条数</div></div>
-          <div className="stat-item"><div className="stat-value">{fmtHours(dist.totals.minutes)}</div><div className="stat-label">专注时长</div></div>
+          <div className="stat-item"><div className="stat-value">{dist.totals?.insightCount ?? 0}</div><div className="stat-label">记录条数</div></div>
+          <div className="stat-item"><div className="stat-value">{fmtHours(dist.totals?.minutes ?? 0)}</div><div className="stat-label">专注时长</div></div>
           <div className="stat-item"><div className="stat-value">{fmtRange(stats.firstEventTs, stats.lastEventTs)}</div><div className="stat-label">活跃时段</div></div>
         </div>
       )}
@@ -158,18 +164,18 @@ function DistributionBoard({ getTimeRange }: { getTimeRange: () => [number, numb
 
       <div className="at-section">
         <h3 className="section-title">{catLabel(category)}分布</h3>
-        <DistributionBars items={items} totalMinutes={dist.totals.minutes} palette={catPalette(category)} />
+        <DistributionBars items={items ?? []} totalMinutes={dist.totals?.minutes ?? 0} palette={catPalette(category)} />
       </div>
 
       <div className="at-section">
         <h3 className="section-title">小时分布</h3>
-        <HourlyHistogram data={dist.hourlyHistogram} />
+        <HourlyHistogram data={dist.hourlyHistogram ?? []} />
       </div>
 
       {multiDay && (
         <div className="at-section">
           <h3 className="section-title">每日分布</h3>
-          <DailyHistogram data={dist.dailyHistogram} />
+          <DailyHistogram data={dist.dailyHistogram ?? []} />
         </div>
       )}
     </div>
@@ -259,12 +265,23 @@ function DailyHistogram({ data }: { data: Array<{ date: string; minutes: number 
 function TimelineListView({ getTimeRange }: { getTimeRange: () => [number, number] }) {
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  // P1 修复：之前只有 try/finally 没 catch，IPC 抛错会被吞且页面显示"无记录"误导用户。
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const [s, e] = getTimeRange();
+      // P1 修复：日期清空 → NaN ts 传给 IPC，这里兜底。
+      if (Number.isNaN(s) || Number.isNaN(e)) {
+        setError('日期无效，请重新选择日期范围');
+        return;
+      }
       setEntries(await window.focusCatApi.getTimelineEntries(s, e));
+    } catch (err) {
+      console.error('[TimelineListView] load failed:', err);
+      setError(err instanceof Error ? err.message : String(err));
     } finally { setLoading(false); }
   }, [getTimeRange]);
 
@@ -285,6 +302,16 @@ function TimelineListView({ getTimeRange }: { getTimeRange: () => [number, numbe
   const isMultiDay = dayGroups.length > 1;
 
   if (loading) return <div className="loading-state">加载中...</div>;
+  if (error) {
+    return (
+      <div className="empty-state">
+        <div className="empty-emoji">⚠️</div>
+        <p>时间线加载失败</p>
+        <p className="empty-hint">{error}</p>
+        <button className="filter-btn" onClick={load}>重试</button>
+      </div>
+    );
+  }
   if (entries.length === 0) {
     return (
       <div className="empty-state">

@@ -5,7 +5,9 @@ interface SettingsPageProps {
 }
 
 export function SettingsPage({ onBack }: SettingsPageProps) {
-  const [apiKeyDisplay, setApiKeyDisplay] = useState<string | null>(null);
+  // P1 修复：不再把明文 key 读进 React state（DevTools 可见）。
+  // 改用 apiKeyExists() 布尔结果，仅展示"已配置/未配置"。
+  const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
   const [newApiKey, setNewApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -20,17 +22,20 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     totalMs: number;
   }>>([]);
 
+  // P1 修复：mounted 守卫，防止异步 loadSettings/loadPetSettings 在卸载后 setState。
   useEffect(() => {
-    loadSettings();
-    loadPetSettings();
+    let mounted = true;
+    loadSettings(mounted);
+    loadPetSettings(mounted);
+    return () => { mounted = false; };
   }, []);
 
-  const loadPetSettings = async () => {
+  const loadPetSettings = async (mounted = true) => {
     try {
       const cur = await (window.focusCatApi as any).getPetLevel();
-      if (cur && cur.level) setPetLevel(cur.level);
+      if (mounted && cur && cur.level) setPetLevel(cur.level);
       const list = await (window.focusCatApi as any).listPetLevels();
-      if (Array.isArray(list)) setPetList(list);
+      if (mounted && Array.isArray(list)) setPetList(list);
     } catch (e) {
       console.error('[Settings] loadPetSettings failed:', e);
     }
@@ -45,13 +50,17 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
-  const loadSettings = async () => {
-    const key = await window.focusCatApi.getApiKey();
-    setApiKeyDisplay(key);
+  const loadSettings = async (mounted = true) => {
+    try {
+      const exists = await window.focusCatApi.apiKeyExists();
+      if (mounted) setApiKeyConfigured(!!exists);
+    } catch (e) {
+      console.error('[Settings] loadSettings failed:', e);
+    }
     // SET-04 fix: 拉服务端 advisor 实际状态，避免每次打开默认开。
     try {
       const advisor = await (window.focusCatApi as any).getAdvisorEnabled?.();
-      if (typeof advisor === 'boolean') setAdvisorEnabled(advisor);
+      if (mounted && typeof advisor === 'boolean') setAdvisorEnabled(advisor);
     } catch { /* IPC 不存在时保持默认 */ }
   };
 
@@ -82,15 +91,27 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   };
 
   const handleDeleteApiKey = async () => {
-    await window.focusCatApi.deleteApiKey();
-    setApiKeyDisplay(null);
-    setMessage('API Key 已删除');
+    try {
+      await window.focusCatApi.deleteApiKey();
+      setApiKeyConfigured(false);
+      setMessage('API Key 已删除');
+    } catch (e) {
+      console.error('[Settings] deleteApiKey failed:', e);
+      setMessage('删除失败，请重试');
+    }
   };
 
   const handleToggleAdvisor = async () => {
-    const newValue = !advisorEnabled;
+    // P1 修复：乐观更新 + 失败回滚，避免 UI 与服务端状态不一致。
+    const prev = advisorEnabled;
+    const newValue = !prev;
     setAdvisorEnabled(newValue);
-    await window.focusCatApi.setAdvisorEnabled(newValue);
+    try {
+      await window.focusCatApi.setAdvisorEnabled(newValue);
+    } catch (e) {
+      console.error('[Settings] setAdvisorEnabled failed:', e);
+      setAdvisorEnabled(prev);
+    }
   };
 
   const triggerNotchAlert = async (level: 1 | 2 | 3 | 4) => {
@@ -129,9 +150,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         <div className="setting-item">
           <div className="setting-label">当前 API Key</div>
           <div className="setting-value">
-            {/* SET-03 fix: 显式脱敏 — 仅展示 sk-***...{last4}。 */}
-            {apiKeyDisplay
-              ? maskApiKey(apiKeyDisplay)
+            {/* P1 修复：不再展示明文/掩码 key，仅展示配置状态。 */}
+            {apiKeyConfigured
+              ? <span>已配置</span>
               : <span className="text-muted">未配置</span>}
           </div>
         </div>
@@ -147,7 +168,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             <button className="btn-small" onClick={handleSaveApiKey} disabled={saving}>
               {saving ? '验证中...' : '保存'}
             </button>
-            {apiKeyDisplay && (
+            {apiKeyConfigured && (
               <button className="btn-small btn-danger" onClick={handleDeleteApiKey}>
                 删除
               </button>
@@ -158,9 +179,13 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         <a
           className="link-text"
           href="#"
-          onClick={(e) => {
+          onClick={async (e) => {
             e.preventDefault();
-            window.focusCatApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
+            try {
+              await window.focusCatApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
+            } catch (err) {
+              console.error('[Settings] openExternal failed:', err);
+            }
           }}
         >
           获取 API Key →

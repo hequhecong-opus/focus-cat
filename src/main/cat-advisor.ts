@@ -50,12 +50,16 @@ export class CatAdvisor extends EventEmitter {
   private latestInsight: ScreenshotInsight | null = null;
   private lastHeartbeatTime: number = 0;
   private heartbeatPending: boolean = false;
+  /** 心跳 LLM/friday 调用进行中锁：防止 awaited 决策期间新事件重入触发并发心跳 */
+  private heartbeatInFlight: boolean = false;
   private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   private lastMicInUse: boolean = false;
   private lastIdleSeconds: number = 0;
   private consecutiveEntertainment: number = 0;
   private consecutiveErrors: number = 0;
   private pendingGitSnapshot: GitSnapshot | null = null;
+  /** 心流状态变更监听器引用（stop 时移除，避免泄漏） */
+  private flowStateHandler: ((change: FlowStateChange) => void) | null = null;
 
   constructor(flowMachine: FlowStateMachine) {
     super();
@@ -69,11 +73,17 @@ export class CatAdvisor extends EventEmitter {
 
   /** 清理定时器（应用退出时调用） */
   stop(): void {
+    this.enabled = false;
     if (this.heartbeatTimer) {
       clearTimeout(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
     this.heartbeatPending = false;
+    // 移除心流状态监听器，避免应用退出后仍持有 FlowStateMachine 引用导致泄漏
+    if (this.flowStateHandler) {
+      this.flowMachine.removeListener('stateChange', this.flowStateHandler);
+      this.flowStateHandler = null;
+    }
   }
 
   // ===== 信号接入 =====
@@ -133,7 +143,7 @@ export class CatAdvisor extends EventEmitter {
 
   onBrowserUrl(domain: string): void {
     if (!this.enabled) return;
-    const isEntertainment = ENTERTAINMENT_DOMAINS.some(d => domain.includes(d));
+    const isEntertainment = ENTERTAINMENT_DOMAINS.some(d => domain === d || domain.endsWith('.' + d));
     if (isEntertainment) {
       this.pushEvent('browser', `访问娱乐网站 ${domain}`);
       this.requestHeartbeat();
@@ -168,7 +178,7 @@ export class CatAdvisor extends EventEmitter {
   // ===== 心流状态监听 =====
 
   private setupFlowStateListener(): void {
-    this.flowMachine.on('stateChange', (change: FlowStateChange) => {
+    const handler = (change: FlowStateChange) => {
       if (!this.enabled) return;
 
       const desc = change.flowDescription ? ` [${change.flowDescription}]` : '';
@@ -186,7 +196,9 @@ export class CatAdvisor extends EventEmitter {
       }
 
       this.requestHeartbeat();
-    });
+    };
+    this.flowStateHandler = handler;
+    this.flowMachine.on('stateChange', handler);
   }
 
   /** 构建心流状态转换的即时提示 */
@@ -246,8 +258,8 @@ export class CatAdvisor extends EventEmitter {
    * 如果距离上次 LLM 调用不足 HEARTBEAT_MIN_INTERVAL_MS，则延迟到间隔结束后触发。
    */
   private requestHeartbeat(): void {
-    if (this.heartbeatPending) {
-      console.log('[CatAdvisor] Heartbeat request merged (already pending)');
+    if (this.heartbeatPending || this.heartbeatInFlight) {
+      console.log('[CatAdvisor] Heartbeat request merged (already pending/in-flight)');
       return;
     }
 
@@ -266,42 +278,54 @@ export class CatAdvisor extends EventEmitter {
   }
 
   private async executeHeartbeat(): Promise<void> {
+    // In-flight 锁：LLM/friday 调用期间阻止重入（避免并发心跳 + 并发 LLM）
+    if (this.heartbeatInFlight) {
+      console.log('[CatAdvisor] Heartbeat skipped (already in flight)');
+      return;
+    }
+    this.heartbeatInFlight = true;
     this.lastHeartbeatTime = Date.now();
-    this.heartbeatPending = false;
 
-    const apiKey = await getApiKey();
-    // 灰度开关（P0-T3 / migration-plan §4）：默认关闭，行为不变；
-    // FRIDAY_HEARTBEAT_MIGRATED=true 时心跳决策走 friday C5 /api/inference/heartbeat-decide。
-    const migrated = process.env.FRIDAY_HEARTBEAT_MIGRATED === 'true';
-    const source = migrated ? 'friday' : apiKey ? 'LLM' : 'local-fallback';
-    console.log(`[CatAdvisor] Heartbeat start (${source}), context events: ${this.contextEvents.length}`);
+    try {
+      const apiKey = await getApiKey();
+      // 灰度开关（P0-T3 / migration-plan §4）：默认关闭，行为不变；
+      // FRIDAY_HEARTBEAT_MIGRATED=true 时心跳决策走 friday C5 /api/inference/heartbeat-decide。
+      const migrated = process.env.FRIDAY_HEARTBEAT_MIGRATED === 'true';
+      const source = migrated ? 'friday' : apiKey ? 'LLM' : 'local-fallback';
+      console.log(`[CatAdvisor] Heartbeat start (${source}), context events: ${this.contextEvents.length}`);
 
-    // 迁移后：friday 不可达 / friday 内部失败(ok:false) → 落本地规则 evaluateLocalFallback；
-    //          friday ok:true → 按其决策（shouldAlert=false 静默）。
-    // 未迁移：保持原 LLM/本地降级路径。
-    const decision = migrated
-      ? (await this.callFridayForDecisionSafe()) ?? this.evaluateLocalFallback()
-      : apiKey
-        ? await this.callLlmForDecisionSafe(apiKey)
-        : this.evaluateLocalFallback();
+      // 迁移后：friday 不可达 / friday 内部失败(ok:false) → 落本地规则 evaluateLocalFallback；
+      //          friday ok:true → 按其决策（shouldAlert=false 静默）。
+      // 未迁移：保持原 LLM/本地降级路径。
+      const decision = migrated
+        ? (await this.callFridayForDecisionSafe()) ?? this.evaluateLocalFallback()
+        : apiKey
+          ? await this.callLlmForDecisionSafe(apiKey)
+          : this.evaluateLocalFallback();
 
-    if (!decision) {
-      console.log('[CatAdvisor] Heartbeat result: no decision (null)');
-    } else if (!decision.shouldAlert) {
-      console.log('[CatAdvisor] Heartbeat result: shouldAlert=false');
-    } else {
-      console.log(`[CatAdvisor] Heartbeat result: ALERT level=${decision.level} "${decision.message}"`);
-      const alert: CatAlert = {
-        level: (decision.level || 1) as CatAlert['level'],
-        message: decision.message!,
-        emoji: decision.emoji || '🐱',
-        timestamp: Date.now(),
-      };
-      this.alertHistory.push({ timestamp: alert.timestamp, message: alert.message, level: alert.level });
-      if (this.alertHistory.length > ALERT_HISTORY_SIZE) {
-        this.alertHistory.shift();
+      if (!decision) {
+        console.log('[CatAdvisor] Heartbeat result: no decision (null)');
+      } else if (!decision.shouldAlert) {
+        console.log('[CatAdvisor] Heartbeat result: shouldAlert=false');
+      } else {
+        console.log(`[CatAdvisor] Heartbeat result: ALERT level=${decision.level} "${decision.message}"`);
+        const alert: CatAlert = {
+          // 与 LLM 路径 parseLlmDecision 一致地 clamp level 到 1-4；friday 路径此前未 clamp
+          level: Math.min(4, Math.max(1, decision.level || 1)) as CatAlert['level'],
+          message: decision.message || '',
+          emoji: decision.emoji || '🐱',
+          timestamp: Date.now(),
+        };
+        this.alertHistory.push({ timestamp: alert.timestamp, message: alert.message, level: alert.level });
+        if (this.alertHistory.length > ALERT_HISTORY_SIZE) {
+          this.alertHistory.shift();
+        }
+        this.emit('alert', alert);
       }
-      this.emit('alert', alert);
+    } finally {
+      // 仅在 finally 释放锁：保证 LLM/friday 运行期间 pending/inFlight 均为 true，阻止重入
+      this.heartbeatInFlight = false;
+      this.heartbeatPending = false;
     }
   }
 
@@ -465,6 +489,7 @@ export class CatAdvisor extends EventEmitter {
     console.log('[CatAdvisor] LLM request sending...');
 
     const startTime = Date.now();
+    // 与 friday 路径一致 8s 超时，防止 API 挂起拖死心跳；超时抛 AbortError 由 callLlmForDecisionSafe 捕获
     const response = await client.chat.completions.create({
       model: 'qwen3.6-flash',
       messages: [
@@ -474,6 +499,7 @@ export class CatAdvisor extends EventEmitter {
       max_tokens: 300,
       temperature: 0.7,
       extra_body: { enable_thinking: false },
+      signal: AbortSignal.timeout(8000),
     } as any);
 
     const elapsed = Date.now() - startTime;

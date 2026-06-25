@@ -292,7 +292,15 @@ export class FlowStateMachine extends EventEmitter {
       }
     }).catch(error => {
       console.error('[FlowState] Entry eval error, fallback:', error);
-      this.transitionTo('in_flow', fallbackReason);
+      // 评估失败时回退进入心流；但 transitionTo 自身若再抛 DB 错会变成 unhandled rejection，
+      // 这里包一层 try/catch 降级为仅 log（DB 写已在 transitionTo/endCurrentFlowSession 内 try/catch）。
+      try {
+        if (this.currentState === 'warming_up' || this.currentState === 'recovering') {
+          this.transitionTo('in_flow', fallbackReason);
+        }
+      } catch (e) {
+        console.error('[FlowState] Fallback transitionTo(in_flow) failed:', e instanceof Error ? e.message : String(e));
+      }
     }).finally(() => {
       this.pendingFlowEntry = false;
     });
@@ -323,7 +331,14 @@ export class FlowStateMachine extends EventEmitter {
       }
     }).catch(error => {
       console.error('[FlowState] Exit eval error, fallback:', error);
-      this.transitionTo('distracted', fallbackReason);
+      // 同 requestFlowEntryEval：transitionTo 自身再抛时降级为仅 log，避免 unhandled rejection。
+      try {
+        if (this.currentState === 'in_flow') {
+          this.transitionTo('distracted', fallbackReason);
+        }
+      } catch (e) {
+        console.error('[FlowState] Fallback transitionTo(distracted) failed:', e instanceof Error ? e.message : String(e));
+      }
     });
   }
 
@@ -390,10 +405,21 @@ export class FlowStateMachine extends EventEmitter {
     if (previousState === newState) return;
 
     // 心流开始时记录
-    if (newState === 'in_flow' && previousState !== 'recovering') {
+    if (newState === 'in_flow') {
+      // 无论从 warming_up 还是 recovering 进入，都重置 flowStartTime，
+      // 避免 endCurrentFlowSession 把 distracted/recovering 时长计入 duration（stats 膨胀）。
+      // recovering→in_flow 沿用既有 currentFlowSessionId（不新建会话行，避免行泄漏）。
       this.flowStartTime = Date.now();
-      this.flowInterruptions = 0;
-      this.currentFlowSessionId = insertFlowSession(Date.now());
+      if (previousState !== 'recovering') {
+        this.flowInterruptions = 0;
+        // DB 写失败不应阻断状态转换：降级为不追踪会话 id
+        try {
+          this.currentFlowSessionId = insertFlowSession(Date.now());
+        } catch (e) {
+          console.error('[FlowState] insertFlowSession failed, degrading session tracking:', e instanceof Error ? e.message : String(e));
+          this.currentFlowSessionId = null;
+        }
+      }
     }
 
     // 心流结束时保存记录、清空描述
@@ -452,7 +478,12 @@ export class FlowStateMachine extends EventEmitter {
   private endCurrentFlowSession(): void {
     if (this.currentFlowSessionId !== null && this.flowStartTime > 0) {
       const durationMinutes = Math.round((Date.now() - this.flowStartTime) / 60000);
-      endFlowSession(this.currentFlowSessionId, Date.now(), durationMinutes, this.flowInterruptions);
+      // DB 写失败仅 log，不影响状态机继续运转
+      try {
+        endFlowSession(this.currentFlowSessionId, Date.now(), durationMinutes, this.flowInterruptions);
+      } catch (e) {
+        console.error('[FlowState] endFlowSession failed, skipping session finalize:', e instanceof Error ? e.message : String(e));
+      }
       this.currentFlowSessionId = null;
     }
   }

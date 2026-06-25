@@ -1,6 +1,6 @@
 import { ipcMain, shell } from 'electron';
 import { getApiKey, saveApiKey, deleteApiKey, validateApiKey } from './ai-service';
-import { getDailyReport, getRecentReports, getTimelineEntries, getHeatmapData, getTodayStats } from './database';
+import { getDailyReport, getRecentReports, getTimelineEntries, getHeatmapData, getTodayStats, getTimelineDistribution } from './database';
 import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 
@@ -67,6 +67,11 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
   // 时间线数据
   ipcMain.handle('timeline:entries', (_event, startTs: number, endTs: number) => {
     return getTimelineEntries(startTs, endTs);
+  });
+
+  // 时间线看板聚合分布（活动类型/项目/工作模式 + 小时/每日直方图）
+  ipcMain.handle('timeline:distribution', (_event, startTs: number, endTs: number) => {
+    return getTimelineDistribution(startTs, endTs);
   });
 
   // 热力图数据

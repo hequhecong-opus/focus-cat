@@ -285,6 +285,32 @@ export interface TaskClassification {
   projectEmoji: string;
 }
 
+/** 时间线分布 - 单个分布项（活动类型/项目/工作模式通用） */
+export interface DistributionItem {
+  /** 桶原始键（如 coding / focus-cat / deep_work） */
+  key: string;
+  /** 中文展示标签 */
+  label: string;
+  /** 分钟数（= insight 条数，每条截屏≈1分钟） */
+  minutes: number;
+}
+
+/** 时间线看板聚合数据（单次范围查询） */
+export interface TimelineDistribution {
+  /** 活动类型分布（primary_activity） */
+  activityDistribution: DistributionItem[];
+  /** 项目分布（project_name，空 → '其他'） */
+  projectDistribution: DistributionItem[];
+  /** 工作模式分布（content_category） */
+  workModeDistribution: DistributionItem[];
+  /** 小时直方图：长度 24，下标=小时，值=该小时 insight 条数≈分钟 */
+  hourlyHistogram: number[];
+  /** 每日直方图：范围内每个有数据的日子 */
+  dailyHistogram: Array<{ date: string; minutes: number }>;
+  /** 汇总 */
+  totals: { insightCount: number; minutes: number };
+}
+
 /** 日报 - 工作流水线条目 */
 export interface WorkTimelineEntry {
   timeRange: string;

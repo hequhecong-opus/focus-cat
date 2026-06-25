@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // 时间线
   getTimelineEntries: (startTs: number, endTs: number) => ipcRenderer.invoke('timeline:entries', startTs, endTs),
 
+  // 时间线看板聚合分布（活动类型/项目/工作模式 + 小时/每日直方图）
+  getTimelineDistribution: (startTs: number, endTs: number) => ipcRenderer.invoke('timeline:distribution', startTs, endTs),
+
   // 热力图
   getHeatmapData: (startTs: number, endTs: number) => ipcRenderer.invoke('heatmap:data', startTs, endTs),
 

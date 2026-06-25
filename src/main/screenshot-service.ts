@@ -42,6 +42,10 @@ export class ScreenshotService extends EventEmitter {
   private inFlightCount: number = 0;
   /** in-order release barrier chain：每个分析等待前序 release 完成后才 emit */
   private prevReleasePromise: Promise<void> = Promise.resolve();
+  /** stop() 后置位，analyzeScreenshot 据此提前 bail，避免 shutdown 时 VLM 继续跑 */
+  private stopped: boolean = false;
+  /** 队列溢出累计丢弃数（仅用于可观测性，不改变 drop 语义） */
+  private droppedQueueCount: number = 0;
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -78,7 +82,8 @@ export class ScreenshotService extends EventEmitter {
   }
 
   stop(): void {
-    // 截屏定时器在 Swift Helper 侧，这里无需清理
+    // 截屏定时器在 Swift Helper 侧，这里只需让在飞的 VLM 分析尽快 bail
+    this.stopped = true;
   }
 
   /** 当 Swift Helper 发来 screenshot_ready 事件时调用 */
@@ -118,8 +123,9 @@ export class ScreenshotService extends EventEmitter {
     while (this.analysisQueue.length > MAX_QUEUE_LENGTH) {
       const dropped = this.analysisQueue.shift()!;
       this.deleteFile(dropped.compressedPath);
+      this.droppedQueueCount++;
       console.warn(
-        `[ScreenshotService] Queue full (>${MAX_QUEUE_LENGTH}), dropped oldest ts=${dropped.timestamp}`
+        `[ScreenshotService] Queue overflow (>${MAX_QUEUE_LENGTH}) — dropped oldest ts=${dropped.timestamp} (cumulative dropped=${this.droppedQueueCount})`
       );
     }
   }
@@ -143,36 +149,46 @@ export class ScreenshotService extends EventEmitter {
     let releaseSelf!: () => void;
     this.prevReleasePromise = new Promise<void>(resolve => { releaseSelf = resolve; });
 
-    // 灰度开关（P1-T1）：FRIDAY_VLM_MIGRATED=true 时截屏 VLM 走 friday C3 /api/inference/vlm-analyze。
-    const vlmMigrated = process.env.FRIDAY_VLM_MIGRATED === 'true';
-    const apiKey = vlmMigrated ? 'friday' : await getApiKey();
-    if (!apiKey) {
-      this.deleteFile(compressedPath);
-      releaseSelf();
-      this.inFlightCount--;
-      this.tryDispatch();
-      return;
-    }
-
-    console.log(`[ScreenshotService] Analyzing (${vlmMigrated ? 'friday' : 'llm'}): ${compressedPath} ts=${timestamp} inFlight=${this.inFlightCount}`);
-
-    let insight: ScreenshotInsight | null = null;
+    // 外层 try/finally 覆盖整个函数体：保证无论 sync throw / 任何 reject，
+    // releaseSelf / inFlightCount-- / tryDispatch 都会执行，release 链不会卡死。
     try {
-      const imageBuffer = fs.readFileSync(compressedPath);
-      const base64Image = imageBuffer.toString('base64');
+      // stop() 已调用：直接丢弃压缩文件，不再发起 VLM 调用
+      if (this.stopped) {
+        this.deleteFile(compressedPath);
+        return;
+      }
 
-      insight = vlmMigrated
-        ? await this.analyzeWithFriday(base64Image)
-        : await this.analyzeWithVlm(apiKey, base64Image);
-    } catch (error) {
-      console.error('[ScreenshotService] VLM error:', error);
-    }
+      // 灰度开关（P1-T1）：FRIDAY_VLM_MIGRATED=true 时截屏 VLM 走 friday C3 /api/inference/vlm-analyze。
+      const vlmMigrated = process.env.FRIDAY_VLM_MIGRATED === 'true';
+      const apiKey = vlmMigrated ? 'friday' : await getApiKey();
+      if (!apiKey) {
+        this.deleteFile(compressedPath);
+        return;
+      }
 
-    // 等待前序 release 完成，保证 emit 顺序与入队顺序一致
-    await myPrev;
+      console.log(`[ScreenshotService] Analyzing (${vlmMigrated ? 'friday' : 'llm'}): ${compressedPath} ts=${timestamp} inFlight=${this.inFlightCount}`);
 
-    // ↓↓↓ release 段：同步执行，无 await，单点 reduce 保证 counter 原子性
-    try {
+      let insight: ScreenshotInsight | null = null;
+      try {
+        const imageBuffer = fs.readFileSync(compressedPath);
+        const base64Image = imageBuffer.toString('base64');
+
+        insight = vlmMigrated
+          ? await this.analyzeWithFriday(base64Image)
+          : await this.analyzeWithVlm(apiKey, base64Image);
+      } catch (error) {
+        console.error('[ScreenshotService] VLM error:', error);
+      }
+
+      // VLM 返回后再次检查 stopped：避免 shutdown 期间继续 emit / 写库
+      if (this.stopped) {
+        return;
+      }
+
+      // 等待前序 release 完成，保证 emit 顺序与入队顺序一致
+      await myPrev;
+
+      // ↓↓↓ release 段：同步执行，无 await，单点 reduce 保证 counter 原子性
       if (insight) {
         insertScreenshotInsight(insight);
         this.latestInsight = insight;
@@ -194,6 +210,7 @@ export class ScreenshotService extends EventEmitter {
 
   /** 迁移路径（P1-T1）：截屏 VLM 走 friday C3 /api/inference/vlm-analyze。失败抛错由 analyzeScreenshot catch 吞（与本地 VLM 一致）。 */
   private async analyzeWithFriday(base64Image: string): Promise<ScreenshotInsight> {
+    // URL 优先取环境变量，默认 localhost:8090（内联读取，避免从 ai-service 导入造成循环依赖）
     const url = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
     const recentInsights = this.recentInsights.slice(-5).map((i) => ({
       time: new Date(i.timestamp).toLocaleTimeString('zh-CN', { hour12: false }),
@@ -201,23 +218,34 @@ export class ScreenshotService extends EventEmitter {
       detail: i.activityDetail,
       project: i.projectName,
     }));
-    const res = await fetch(`${url}/api/inference/vlm-analyze`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        image: { mediaType: 'image/jpeg', data: base64Image },
-        recentInsights,
-      }),
-      signal: AbortSignal.timeout(20000),
+    const payload = JSON.stringify({
+      image: { mediaType: 'image/jpeg', data: base64Image },
+      recentInsights,
     });
-    if (!res.ok) throw new Error(`friday vlm HTTP ${res.status}`);
-    const body = (await res.json()) as {
-      ok: boolean;
-      insight?: ScreenshotInsight;
-      error?: string;
-    };
-    if (!body.ok || !body.insight) throw new Error(`friday vlm failed: ${body.error ?? 'unknown'}`);
-    return { ...body.insight, timestamp: Date.now() };
+
+    // 单次重试：friday 短暂抖动时给一次机会；同样的 20s 超时，不做指数退避
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(`${url}/api/inference/vlm-analyze`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: payload,
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) throw new Error(`friday vlm HTTP ${res.status}`);
+        const body = (await res.json()) as {
+          ok: boolean;
+          insight?: ScreenshotInsight;
+          error?: string;
+        };
+        if (!body.ok || !body.insight) throw new Error(`friday vlm failed: ${body.error ?? 'unknown'}`);
+        return { ...body.insight!, timestamp: Date.now() };
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('friday vlm failed after retry');
   }
 
   private async analyzeWithVlm(apiKey: string, base64Image: string): Promise<ScreenshotInsight> {

@@ -5,7 +5,7 @@ import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 import { FridayBridge } from './friday-bridge';
 import { createFridayNotifyServer } from './friday-notify-server';
-import { registerIpcHandlers } from './ipc-handlers';
+import { registerIpcHandlers, stopFocusSession } from './ipc-handlers';
 import { getApiKey } from './ai-service';
 import { getDatabase, closeDatabase, insertFridayNotification, listFridayNotifications, getUnreadNotificationCount, markNotificationsRead, clearNotifications, NotificationRecord } from './database';
 import type { NotifyRequestContext, NotifyHandleResult } from './friday-notify-server';
@@ -18,11 +18,11 @@ import { loadSpiritPetScripts, loadGLTFLoaderBundle, loadSpiritModelData, buildS
 // 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
 process.stdout.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EPIPE') return;
-  throw err;
+  console.error('[stream] stdout error:', err);
 });
 process.stderr.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EPIPE') return;
-  throw err;
+  console.error('[stream] stderr error:', err);
 });
 
 let tray: Tray | null = null;
@@ -33,6 +33,9 @@ let notchAlertQueue: CatAlert[] = [];
 let collector: Collector | null = null;
 let reportScheduler: ReportScheduler | null = null;
 let currentPage: string = 'dashboard';
+let fridayNotifyServer: ReturnType<typeof createFridayNotifyServer> | null = null;
+let isQuitting = false;
+let setPetLevelRecreateTimer: ReturnType<typeof setTimeout> | null = null;
 
 // ============================================================
 // 灵宠等级（Pet Level）—— 1=仓鼠 / 2=猫(默认) / 3=狮子 / 4=飞龙
@@ -106,44 +109,46 @@ app.whenReady().then(async () => {
   // 注册 IPC
   registerIpcHandlers(collector, reportScheduler);
 
-  // Debug IPC：在设置页可一键触发灵动岛桌面灵宠通知
-  ipcMain.handle('debug:trigger-notch-alert', (_e, payload?: { level?: number; emoji?: string; message?: string }) => {
-    const presets: Record<number, { emoji: string; message: string }> = {
-      1: { emoji: '📊', message: '日报已生成，点击托盘查看' },
-      2: { emoji: '🐱', message: '你已经连续工作 45 分钟了喵~ 站起来活动一下吧！' },
-      3: { emoji: '🙀', message: '专注度急剧下降！要不要去倒杯水休息一下？' },
-      4: { emoji: '😾', message: '已连续疲劳工作 2 小时！必须休息了喵！' },
-    };
-    const level = (payload?.level ?? 2) as 1 | 2 | 3 | 4;
-    const preset = presets[level] || presets[2];
-    expandNotchWithAlert({
-      level,
-      emoji: payload?.emoji || preset.emoji,
-      message: payload?.message || preset.message,
-      timestamp: Date.now(),
+  // Debug IPC：在设置页可一键触发灵动岛桌面灵宠通知（仅 dev 包注册，避免生产可触发）
+  if (!app.isPackaged) {
+    ipcMain.handle('debug:trigger-notch-alert', (_e, payload?: { level?: number; emoji?: string; message?: string }) => {
+      const presets: Record<number, { emoji: string; message: string }> = {
+        1: { emoji: '📊', message: '日报已生成，点击托盘查看' },
+        2: { emoji: '🐱', message: '你已经连续工作 45 分钟了喵~ 站起来活动一下吧！' },
+        3: { emoji: '🙀', message: '专注度急剧下降！要不要去倒杯水休息一下？' },
+        4: { emoji: '😾', message: '已连续疲劳工作 2 小时！必须休息了喵！' },
+      };
+      const level = (payload?.level ?? 2) as 1 | 2 | 3 | 4;
+      const preset = presets[level] || presets[2];
+      expandNotchWithAlert({
+        level,
+        emoji: payload?.emoji || preset.emoji,
+        message: payload?.message || preset.message,
+        timestamp: Date.now(),
+      });
+      return { ok: true };
     });
-    return { ok: true };
-  });
 
-  ipcMain.handle('debug:trigger-notch-burst', () => {
-    expandNotchWithAlert({ level: 1, emoji: '📊', message: '第 1 条：日报已生成', timestamp: Date.now() });
-    expandNotchWithAlert({ level: 2, emoji: '🐱', message: '第 2 条：休息一下吧', timestamp: Date.now() });
-    expandNotchWithAlert({ level: 3, emoji: '🙀', message: '第 3 条：专注度下降', timestamp: Date.now() });
-    return { ok: true, queued: 3 };
-  });
+    ipcMain.handle('debug:trigger-notch-burst', () => {
+      expandNotchWithAlert({ level: 1, emoji: '📊', message: '第 1 条：日报已生成', timestamp: Date.now() });
+      expandNotchWithAlert({ level: 2, emoji: '🐱', message: '第 2 条：休息一下吧', timestamp: Date.now() });
+      expandNotchWithAlert({ level: 3, emoji: '🙀', message: '第 3 条：专注度下降', timestamp: Date.now() });
+      return { ok: true, queued: 3 };
+    });
 
-  // Debug IPC：一键触发灵宠变身（测试用）
-  ipcMain.handle('debug:trigger-spirit-pet', () => {
-    triggerSpiritPet({ level: 3, emoji: '🐱', message: '灵宠变身测试', timestamp: Date.now() });
-    return { ok: true, level: currentPetLevel };
-  });
+    // Debug IPC：一键触发灵宠变身（测试用）
+    ipcMain.handle('debug:trigger-spirit-pet', () => {
+      triggerSpiritPet({ level: 3, emoji: '🐱', message: '灵宠变身测试', timestamp: Date.now() });
+      return { ok: true, level: currentPetLevel };
+    });
+  }
 
   // ========== 灵宠等级 IPC ==========
   ipcMain.handle('pet:get-level', () => {
     return { level: currentPetLevel, spec: getPetSpec(currentPetLevel) };
   });
 
-  ipcMain.handle('pet:set-level', (_e, payload: { level: number }) => {
+  ipcMain.handle('pet:set-level', (_e, payload?: { level?: number }) => {
     const newLevel = payload?.level;
     if (!isValidPetLevel(newLevel)) {
       return { ok: false, error: 'invalid level: ' + String(newLevel) };
@@ -201,9 +206,10 @@ app.whenReady().then(async () => {
   createNotchWindow();
 
   // Friday 反向通知通道：让星期五能调用专注喵灵动岛/灵宠通知（localhost 无鉴权）
-  createFridayNotifyServer({
+  fridayNotifyServer = createFridayNotifyServer({
     port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
     onNotify: handleFridayNotification,
+    onError: (err) => console.error('[FridayNotifyServer] listen/runtime error:', err.message),
   });
 
   // 设置猫咪提示处理
@@ -288,6 +294,10 @@ app.whenReady().then(async () => {
 
   // ===== 主题跟随系统：监听 nativeTheme 变化 =====
   setupThemeFollowing();
+}).catch((err) => {
+  // whenReady 链路任一 await 抛错（collector.start/getApiKey 等）→ 记录并退出，避免 unhandled rejection 崩进程
+  console.error('[App] whenReady failed:', err);
+  app.quit();
 });
 
 // ============================================
@@ -425,9 +435,8 @@ function updateTrayMenu(): void {
     {
       label: '退出专注喵',
       click: () => {
-        collector?.stop();
-        reportScheduler?.stop();
-        closeDatabase();
+        // 只触发 app.quit，所有资源清理统一在 before-quit 做，避免双清 race
+        // （collector.stop 若异步被 sync 丢弃，先 closeDatabase 会丢待写入事件）
         app.quit();
       },
     },
@@ -512,6 +521,8 @@ function handleFridayNotification(
   alert: CatAlert,
   ctx: NotifyRequestContext,
 ): NotifyHandleResult {
+  // 退出期间不再触库/显示，避免 closeDatabase 后被通知重开 DB
+  if (isQuitting) return {};
   let result: NotifyHandleResult = {};
   try {
     result = insertFridayNotification(alert, {
@@ -548,7 +559,7 @@ function showCatNotification(alert: CatAlert): void {
   const category: NotificationCategory = classifyCatAlert(alert);
   if (category === 'spirit') {
     // 灵宠通知：3D 猫从屏幕底部飞入中央 + 口吐气泡显示通知内容
-    triggerSpiritPet(alert);
+    triggerSpiritPet(alert).catch((err) => console.error('[showCatNotification] triggerSpiritPet failed:', err));
   } else {
     // 普通通知：灵动岛下拉放大模式（此路径完全不受灵宠影响）
     expandNotchWithAlert(alert);
@@ -1133,6 +1144,7 @@ const ALERT_DISPLAY_MS = 4700;
 
 /** 灵动岛通知：展开黑框显示通知内容，定时收回 */
 function expandNotchWithAlert(alert: CatAlert): void {
+  if (isQuitting) return;
   if (!notchWindow || notchWindow.isDestroyed()) {
     createNotchWindow();
     setTimeout(() => expandNotchWithAlert(alert), 300);
@@ -1146,10 +1158,9 @@ function expandNotchWithAlert(alert: CatAlert): void {
   }
 
   // 注入 showAlert：HTML 内展开黑框 → 显示 emoji+文字 → 定时收回
-  const escapedMsg = alert.message.replace(/'/g, "\\'").replace(/\n/g, ' ');
-  const escapedEmoji = alert.emoji.replace(/'/g, "\\'");
+  // 用 JSON.stringify 传参，避免手动转义遗漏导致的注入/语法错误
   notchWindow.webContents.executeJavaScript(
-    `showAlert('${escapedEmoji}', '${escapedMsg}', ${alert.level})`
+    `showAlert(${JSON.stringify(alert.emoji)}, ${JSON.stringify(alert.message)}, ${alert.level})`
   ).catch(() => {});
 
   // 4.7s 后处理队列中的下一条
@@ -1164,6 +1175,7 @@ function expandNotchWithAlert(alert: CatAlert): void {
 
 /** 触发灵宠变身：cat.glb 从屏幕底部飞入中央 + 口吐气泡显示通知内容（Three.js + GSAP）*/
 async function triggerSpiritPet(alert: CatAlert): Promise<void> {
+  if (isQuitting) return;
   if (!notchWindow || notchWindow.isDestroyed()) {
     createNotchWindow();
     setTimeout(() => triggerSpiritPet(alert), 400);
@@ -1202,14 +1214,18 @@ async function triggerSpiritPet(alert: CatAlert): Promise<void> {
   }
 
   // 直接注入灵宠飞入动画（不再依赖 pet3D 蓄力，灵宠从底部直接飞入）
-  const modelBase64 = loadSpiritModelData(currentPetLevel);
-  const bubble = { emoji: alert.emoji, message: alert.message };
-  const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec, modelBase64, bubble);
-  notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
-    console.error('[SpiritPet] executeJavaScript failed:', err);
-  });
+  try {
+    const modelBase64 = loadSpiritModelData(currentPetLevel);
+    const bubble = { emoji: alert.emoji, message: alert.message };
+    const inlineJS = buildSpiritPetInlineJS(screenW, screenH, spiritSpec, modelBase64, bubble);
+    notchWindow.webContents.executeJavaScript(inlineJS).catch((err) => {
+      console.error('[SpiritPet] executeJavaScript failed:', err);
+    });
 
-  console.log(`[SpiritPet] triggered: Lv${currentPetLevel} ${spiritSpec.spiritName} (${getSpiritPetDuration(currentPetLevel)}ms)`);
+    console.log(`[SpiritPet] triggered: Lv${currentPetLevel} ${spiritSpec.spiritName} (${getSpiritPetDuration(currentPetLevel)}ms)`);
+  } catch (err) {
+    console.error('[SpiritPet] build/inject failed:', err);
+  }
 }
 
 /** 切换灵宠等级：销毁现有 notchWindow → 200ms 后用新 PetSpec 重建（避免 reload 白闪）*/
@@ -1236,7 +1252,9 @@ function setPetLevel(newLevel: PetLevel): void {
   }
 
   // 200ms 延迟后重建（让 OS 完成销毁，避免同帧 destroy+create 白闪）
-  setTimeout(() => {
+  setPetLevelRecreateTimer = setTimeout(() => {
+    setPetLevelRecreateTimer = null;
+    if (isQuitting) return;
     createNotchWindow();
     console.log(`[PetLevel] switched to Lv${newLevel} (${getPetSpec(newLevel).name})`);
   }, 200);
@@ -1284,26 +1302,39 @@ app.on('activate', () => {
 // 显示 Dock 图标
 app.dock?.show();
 
-// [DEBUG] SIGUSR2 触发 Overlay 测试（现在测试 notch 灵动岛扩展）
-process.on('SIGUSR2', () => {
-  console.log('[DEBUG] SIGUSR2 received, triggering notch expand test');
-  const testAlert: CatAlert = {
-    level: 2,
-    message: '你已经连续工作 45 分钟了喵~ 站起来活动一下吧！',
-    emoji: '🐱',
-    timestamp: Date.now(),
-  };
-  expandNotchWithAlert(testAlert);
-});
+// [DEBUG] SIGUSR2 触发 Overlay 测试（仅 dev 包注册，避免生产任意进程 kill -USR2 触发）
+if (!app.isPackaged) {
+  process.on('SIGUSR2', () => {
+    console.log('[DEBUG] SIGUSR2 received, triggering notch expand test');
+    const testAlert: CatAlert = {
+      level: 2,
+      message: '你已经连续工作 45 分钟了喵~ 站起来活动一下吧！',
+      emoji: '🐱',
+      timestamp: Date.now(),
+    };
+    expandNotchWithAlert(testAlert);
+  });
+}
 
 app.on('window-all-closed', () => {
   // MenuBar 应用不在所有窗口关闭时退出
 });
 
 app.on('before-quit', () => {
+  // 置退出标志：handleFridayNotification / 各 timer 回调见此直接 return，避免 quit 后触库/重建窗口
+  isQuitting = true;
   globalShortcut.unregisterAll();
+  // 清理所有未完成定时器
+  if (notchExpandTimer) { clearTimeout(notchExpandTimer); notchExpandTimer = null; }
+  if (setPetLevelRecreateTimer) { clearTimeout(setPetLevelRecreateTimer); setPetLevelRecreateTimer = null; }
+  notchAlertQueue.length = 0;
+  // 关闭 Friday 反向通知 HTTP server，避免 quit 后通知回调重开 DB
+  try { fridayNotifyServer?.close(); } catch (e) { console.error('[before-quit] fridayNotifyServer close failed:', e); }
+  fridayNotifyServer = null;
+  // 采集器/调度器/DB 清理（托盘退出只调 app.quit，统一在此做）
   collector?.stop();
   reportScheduler?.stop();
+  stopFocusSession();
   closeDatabase();
   if (notchWindow && !notchWindow.isDestroyed()) {
     notchWindow.destroy();

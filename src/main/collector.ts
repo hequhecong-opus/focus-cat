@@ -34,6 +34,7 @@ export class Collector {
   private reportScheduler: ReportScheduler | null = null;
   // private gitTracker: GitTracker;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
+  private patrolTimeout: ReturnType<typeof setTimeout> | null = null;
   private tickCount: number = 0;
   private onAlert: ((alert: CatAlert) => void) | null = null;
   /** 今日目标（晨间规划设定，供猫咪基于目标主动提醒） */
@@ -110,28 +111,43 @@ export class Collector {
   }
 
   async start(): Promise<void> {
-    this.setupHelperEvents();
-    this.setupScreenshotEvents();
-    // this.setupGitEvents();
-    this.setupAdvisorAlerts();
+    try {
+      this.setupHelperEvents();
+      this.setupScreenshotEvents();
+      // this.setupGitEvents();
+      this.setupAdvisorAlerts();
 
-    await this.helperBridge.start();
-    this.screenshotService.start();
-    // this.gitTracker.start();
-    this.startFlowTick();
+      await this.helperBridge.start();
+      // screenshotService.start 可能 async；catch 防止 fire-and-forget 抛错变 unhandled
+      void Promise.resolve(this.screenshotService.start()).catch((e) =>
+        console.error('[Collector] screenshotService.start failed:', e instanceof Error ? e.message : String(e))
+      );
+      // this.gitTracker.start();
+      this.startFlowTick();
 
-    console.log('[Collector] Started (all signal sources)');
+      console.log('[Collector] Started (all signal sources)');
+    } catch (e) {
+      console.error('[Collector] start failed:', e instanceof Error ? e.message : String(e));
+      throw e; // 交 index.ts whenReady().catch 处理
+    }
   }
 
   stop(): void {
-    this.flowMachine.stop();
-    this.helperBridge.stop();
-    this.screenshotService.stop();
+    // 每个 stop 独立 try/catch，避免某一项抛错阻塞后续清理
+    try { this.flowMachine.stop(); } catch (e) { console.error('[Collector] flowMachine.stop failed:', e); }
+    try { this.helperBridge.stop(); } catch (e) { console.error('[Collector] helperBridge.stop failed:', e); }
+    try { this.screenshotService.stop(); } catch (e) { console.error('[Collector] screenshotService.stop failed:', e); }
     // this.gitTracker.stop();
-    this.advisor.stop();
+    try { this.advisor.stop(); } catch (e) { console.error('[Collector] advisor.stop failed:', e); }
+    // 移除心流状态监听，避免 stop 后 listener 仍在
+    try { this.flowMachine.removeAllListeners('stateChange'); } catch { /* ignore */ }
     if (this.tickInterval) {
       clearInterval(this.tickInterval);
       this.tickInterval = null;
+    }
+    if (this.patrolTimeout) {
+      clearTimeout(this.patrolTimeout);
+      this.patrolTimeout = null;
     }
     console.log('[Collector] Stopped');
   }
@@ -249,15 +265,26 @@ export class Collector {
   }
 
   private startFlowTick(): void {
-    // 启动后 60 秒执行首次巡检，不等 5 分钟
-    setTimeout(() => this.taskMonitor.patrol(), 60 * 1000);
+    // 启动后 60 秒执行首次巡检，不等 5 分钟（patrol 可能 async，catch 防 unhandled）
+    this.patrolTimeout = setTimeout(() => {
+      this.patrolTimeout = null;
+      void Promise.resolve(this.taskMonitor.patrol()).catch((e) =>
+        console.error('[Collector] patrol failed:', e instanceof Error ? e.message : String(e))
+      );
+    }, 60 * 1000);
 
     this.tickInterval = setInterval(() => {
-      this.flowMachine.tick();
-      this.tickCount++;
-      // 每 10 次 tick（约 5 分钟）巡检一次 AgentTask
-      if (this.tickCount % 10 === 0) {
-        this.taskMonitor.patrol();
+      try {
+        this.flowMachine.tick();
+        this.tickCount++;
+        // 每 10 次 tick（约 5 分钟）巡检一次 AgentTask
+        if (this.tickCount % 10 === 0) {
+          void Promise.resolve(this.taskMonitor.patrol()).catch((e) =>
+            console.error('[Collector] patrol failed:', e instanceof Error ? e.message : String(e))
+          );
+        }
+      } catch (e) {
+        console.error('[Collector] tick failed:', e instanceof Error ? e.message : String(e));
       }
     }, 30 * 1000);
   }

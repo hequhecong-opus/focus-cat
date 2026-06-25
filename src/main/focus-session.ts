@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { getDatabase } from './database';
 
 // ---------------------------------------------------------------------------
 // Interfaces
@@ -68,6 +69,18 @@ export class FocusSession extends EventEmitter {
 
   /** Tracks the calendar day (YYYY-MM-DD) for automatic daily reset. */
   private currentDay: string = FocusSession.todayKey();
+
+  /** 持久化表是否已确保创建（懒建，避免每次 persist 都 exec DDL） */
+  private tableEnsured: boolean = false;
+
+  /**
+   * 启动时从 DB 恢复今日已完成的会话记录，避免 crash/restart 后统计丢失。
+   * DB 不可用时静默降级为空集合，保持原有内存态行为。
+   */
+  constructor() {
+    super();
+    this.loadTodayCompletedSessions();
+  }
 
   // -------------------------------------------------------------------------
   // Public API
@@ -252,6 +265,97 @@ export class FocusSession extends EventEmitter {
   // Private helpers
   // -------------------------------------------------------------------------
 
+  /** 今日 0 点（本地时区）的毫秒时间戳，用于按天过滤持久化记录 */
+  private dayStartMs(): number {
+    const [year, month, day] = this.currentDay.split('-').map(Number);
+    return new Date(year, month - 1, day).getTime();
+  }
+
+  /**
+   * 幂等创建持久化表（additive：新增独立表，不修改任何既有表/列）。
+   * 仅在首次 persist/load 时执行一次 DDL。
+   */
+  private ensureTable(): void {
+    if (this.tableEnsured) return;
+    try {
+      const db = getDatabase();
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS focus_session_completed (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER NOT NULL,
+          duration_minutes INTEGER NOT NULL,
+          elapsed_seconds INTEGER NOT NULL,
+          goal TEXT NOT NULL DEFAULT '',
+          distraction_count INTEGER NOT NULL DEFAULT 0,
+          completed_fully INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_focus_session_completed_started ON focus_session_completed(started_at);
+      `);
+      this.tableEnsured = true;
+    } catch (e) {
+      // 建表失败（DB 不可用）：保持 tableEnsured=false 以便下次重试，后续 persist/load 各自 try/catch
+      console.warn('[FocusSession] ensureTable failed:', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** 将一条完成会话写入 DB。失败仅 log，不影响会话状态机。 */
+  private persistCompletedSession(record: CompletedSessionRecord): void {
+    try {
+      this.ensureTable();
+      const db = getDatabase();
+      db.prepare(
+        `INSERT INTO focus_session_completed
+          (started_at, ended_at, duration_minutes, elapsed_seconds, goal, distraction_count, completed_fully)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        record.startedAt,
+        record.endedAt,
+        record.durationMinutes,
+        record.elapsedSeconds,
+        record.goal,
+        record.distractionCount,
+        record.completedFully ? 1 : 0,
+      );
+    } catch (e) {
+      console.warn('[FocusSession] persistCompletedSession failed:', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** 从 DB 恢复今日已完成的会话到内存。DB 不可用时静默降级为空集合。 */
+  private loadTodayCompletedSessions(): void {
+    try {
+      this.ensureTable();
+      const db = getDatabase();
+      const dayStart = this.dayStartMs();
+      const rows = db.prepare(
+        'SELECT started_at, ended_at, duration_minutes, elapsed_seconds, goal, distraction_count, completed_fully FROM focus_session_completed WHERE started_at >= ? ORDER BY started_at ASC'
+      ).all(dayStart) as Array<{
+        started_at: number;
+        ended_at: number;
+        duration_minutes: number;
+        elapsed_seconds: number;
+        goal: string;
+        distraction_count: number;
+        completed_fully: number;
+      }>;
+      this.completedSessions = rows.map((r) => ({
+        startedAt: r.started_at,
+        endedAt: r.ended_at,
+        durationMinutes: r.duration_minutes,
+        elapsedSeconds: r.elapsed_seconds,
+        goal: r.goal,
+        distractionCount: r.distraction_count,
+        completedFully: r.completed_fully === 1,
+      }));
+      if (this.completedSessions.length > 0) {
+        console.log(`[FocusSession] Restored ${this.completedSessions.length} completed session(s) from DB for ${this.currentDay}`);
+      }
+    } catch (e) {
+      console.warn('[FocusSession] loadTodayCompletedSessions failed, starting with empty history:', e instanceof Error ? e.message : String(e));
+    }
+  }
+
   private startTicking(): void {
     this.stopTicking();
     this.tickInterval = setInterval(() => this.tick(), 1000);
@@ -297,6 +401,8 @@ export class FocusSession extends EventEmitter {
     };
 
     this.completedSessions.push(record);
+    // 持久化到 DB（additive 新表），失败仅 log 不影响会话流程
+    this.persistCompletedSession(record);
     this.emit('session-end', { state: this.getState(), reason });
 
     // Reset transient fields after emitting so listeners get the final state.

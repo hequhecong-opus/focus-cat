@@ -69,6 +69,8 @@ export interface FridayNotifyServerOptions {
    * 返回 { id, stored } 会写入响应体，供 friday 判重；返回 void 则不回写。
    */
   onNotify: (alert: CatAlert, ctx: NotifyRequestContext) => NotifyHandleResult | void;
+  /** server 级错误回调（如 EADDRINUSE 端口占用）；不传则仅 console.warn */
+  onError?: (err: Error) => void;
 }
 
 function clampLevel(level: unknown): 1 | 2 | 3 | 4 {
@@ -90,17 +92,16 @@ function readJsonBody(req: http.IncomingMessage, res: http.ServerResponse, done:
   let tooLarge = false;
   req.on('data', (chunk) => {
     raw += chunk;
-    if (raw.length > 65536) {
+    if (raw.length > 65536 && !tooLarge) {
+      // req.destroy() 后 'end' 事件不再触发，必须在此立即回写 413，否则客户端挂起到自身超时
       tooLarge = true;
+      res.writeHead(413, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'payload too large' }));
       req.destroy();
     }
   });
   req.on('end', () => {
-    if (tooLarge) {
-      res.writeHead(413, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'payload too large' }));
-      return;
-    }
+    if (tooLarge) return; // 已在 data 事件回写 413
     let parsed: NotifyRequestBody;
     try {
       parsed = JSON.parse(raw) as NotifyRequestBody;
@@ -114,7 +115,7 @@ function readJsonBody(req: http.IncomingMessage, res: http.ServerResponse, done:
 }
 
 export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.Server {
-  const { onNotify } = opts;
+  const { onNotify, onError: onErr } = opts;
   const port = opts.port ?? 8091;
 
   const server = http.createServer((req, res) => {
@@ -171,7 +172,9 @@ export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.
   });
 
   server.on('error', (err) => {
-    console.warn('[FridayNotifyServer] server error:', err instanceof Error ? err.message : String(err));
+    const e = err instanceof Error ? err : new Error(String(err));
+    console.warn('[FridayNotifyServer] server error:', e.message);
+    onErr?.(e);
   });
 
   server.listen(port, '127.0.0.1', () => {

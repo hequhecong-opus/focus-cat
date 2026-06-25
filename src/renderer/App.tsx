@@ -4,6 +4,7 @@ import { ReviewPage } from './pages/ReviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles/global.css';
 
 type Page = 'setup' | 'focus' | 'notifications' | 'review' | 'settings';
@@ -29,13 +30,16 @@ export function App() {
 
   // 未读角标：初始拉取 + 监听主进程推送刷新
   useEffect(() => {
-    window.focusCatApi?.getUnreadNotificationCount?.().then(setUnread).catch(() => {});
+    window.focusCatApi?.getUnreadNotificationCount?.().then(setUnread).catch((e) => {
+      console.warn('[App] getUnreadNotificationCount failed:', e);
+    });
     const off = window.focusCatApi?.onUnreadUpdated?.((count: number) => setUnread(count));
     return () => { off?.(); };
   }, []);
 
   useEffect(() => {
-    window.focusCatApi.onNavigate((page) => {
+    // onNavigate 现返回 unsubscribe，在 effect cleanup 中释放，避免累积 listener。
+    const off = window.focusCatApi.onNavigate((page) => {
       // Map legacy page names to new structure
       // G-04 fix: agent-tasks deep-link 现在跳到 review 并提示其默认 tab。
       const pageMap: Record<string, Page> = {
@@ -56,12 +60,15 @@ export function App() {
         setReviewTabHint('overview');
       }
     });
+    return () => { off(); };
   }, []);
 
   if (currentPage === 'setup') {
     return (
       <div className="setup-container">
-        <SetupPage onComplete={() => setCurrentPage('focus')} />
+        <ErrorBoundary>
+          <SetupPage onComplete={() => setCurrentPage('focus')} />
+        </ErrorBoundary>
       </div>
     );
   }
@@ -104,10 +111,12 @@ export function App() {
       </aside>
       <main className="main-content">
         <div className="main-top-drag" />
-        {currentPage === 'focus' && <FocusPanelPage />}
-        {currentPage === 'notifications' && <NotificationsPage />}
-        {currentPage === 'review' && <ReviewPage initialTab={reviewTabHint} />}
-        {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('focus')} />}
+        <ErrorBoundary>
+          {currentPage === 'focus' && <FocusPanelPage />}
+          {currentPage === 'notifications' && <NotificationsPage />}
+          {currentPage === 'review' && <ReviewPage initialTab={reviewTabHint} />}
+          {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('focus')} />}
+        </ErrorBoundary>
       </main>
     </div>
   );

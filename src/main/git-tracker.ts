@@ -18,6 +18,8 @@ export class GitTracker extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | null = null;
   private trackedProjects: Set<string> = new Set();
   private lastCommitHashes: Map<string, string> = new Map();
+  /** 扫描重入保护：scanAll 异步，大仓库可能 > 60s，避免 interval 触发重叠扫描竞态 lastCommitHashes */
+  private scanning: boolean = false;
 
   start(): void {
     this.discoverRecentlyActiveProjects();
@@ -179,10 +181,19 @@ export class GitTracker extends EventEmitter {
   }
 
   private async scanAll(): Promise<void> {
-    for (const projectPath of this.trackedProjects) {
-      try {
-        await this.scanProject(projectPath);
-      } catch { /* 单个项目失败不影响其他项目 */ }
+    // 重入保护：上一轮扫描仍在进行（大仓库 scan 可能超过 60s 间隔），跳过本次 tick
+    if (this.scanning) {
+      return;
+    }
+    this.scanning = true;
+    try {
+      for (const projectPath of this.trackedProjects) {
+        try {
+          await this.scanProject(projectPath);
+        } catch { /* 单个项目失败不影响其他项目 */ }
+      }
+    } finally {
+      this.scanning = false;
     }
   }
 

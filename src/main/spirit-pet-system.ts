@@ -368,6 +368,10 @@ export function buildSpiritPetInlineJS(
     startAnimation();
   }, function(err) {
     console.error('[SpiritPet] GLB parse error:', err);
+    // parse 失败时 modelReady 永为 false → startAnimation 不执行 → cleanup(onComplete) 永不触发，
+    // 但 render() 循环持续 requestAnimationFrame + renderer.render，WebGLRenderer/canvas/几何永不释放，
+    // notchWindow 存活期间 GPU 持续占用。此处主动 cleanup 止漏。
+    try { cleanup(); } catch (e) { console.error('[SpiritPet] cleanup after parse error failed:', e); }
   });
 
   // ===== 渲染循环 =====
@@ -516,6 +520,8 @@ export function buildSpiritPetInlineJS(
   }
 
   window.__spiritPetCleanup = cleanup;
+  // 默认 dismiss = cleanup，确保 startAnimation 赋值前外部调用 __spiritPetDismiss 不致 TypeError
+  window.__spiritPetDismiss = window.__spiritPetDismiss || function() { cleanup(); };
 })();
 `;
 }

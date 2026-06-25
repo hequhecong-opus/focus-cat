@@ -75,8 +75,8 @@ export interface SpiritIdleParams {
 
 // ============================================================
 // Lv1 · 暗影鼠神
-// 注：灵宠通知仅使用 cat.glb / dragon.glb 两种模型。
-//     低档(Lv1/Lv2) → cat.glb，高档(Lv3/Lv4) → dragon.glb。
+// 注：当前灵宠通知全等级统一使用 cat.glb 一种 3D 模型（见下各 SPIRIT_* 的 modelFile）。
+//     dragon.glb 分级路由为未来扩展，尚未落地（勿被旧注释误导）。
 // ============================================================
 const SPIRIT_RAT: SpiritPetMorphSpec = {
   level: 1,

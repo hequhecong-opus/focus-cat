@@ -224,6 +224,41 @@ export class AgentTaskMonitor {
   /** 上次 LLM 归类缓存：避免频繁调用 */
   private classificationCache: TaskClassification[] = [];
   private lastClassifiedTaskIds: string = '';
+  /** In-flight 归类 Promise：并发 IPC 调用同时 cache miss 时复用，避免触发两次 LLM */
+  private classificationInFlight: Promise<TaskClassification[]> | null = null;
+  private inFlightTaskIds: string = '';
+
+  /**
+   * 获取任务归类（带缓存 + in-flight 去重）。
+   * 两个并发 IPC 调用（getTaskAnalysis / getDailyTaskAnalysis）若同时 cache miss，
+   * 复用同一个 in-flight Promise，只触发一次 classifyAgentTasks LLM 调用。
+   */
+  private getClassifications(tasks: AgentTaskEntry[]): Promise<TaskClassification[]> {
+    const currentTaskIds = tasks.map(t => t.taskId).sort().join(',');
+    // Cache hit：taskId 集合未变且缓存非空
+    if (currentTaskIds === this.lastClassifiedTaskIds && this.classificationCache.length > 0) {
+      return Promise.resolve(this.classificationCache);
+    }
+    // In-flight dedup：同一批 taskIds 已有 LLM 调用在跑，复用 Promise
+    if (this.classificationInFlight && this.inFlightTaskIds === currentTaskIds) {
+      return this.classificationInFlight;
+    }
+    // Cache miss：发起 LLM 归类
+    const summaries = tasks.map(t => t.summary);
+    const p = classifyAgentTasks(summaries).then(classifications => {
+      this.classificationCache = classifications;
+      this.lastClassifiedTaskIds = currentTaskIds;
+      this.classificationInFlight = null;
+      return classifications;
+    }).catch(error => {
+      // 失败时清空 in-flight，允许下次重试
+      this.classificationInFlight = null;
+      throw error;
+    });
+    this.classificationInFlight = p;
+    this.inFlightTaskIds = currentTaskIds;
+    return p;
+  }
 
   /**
    * 获取完整的任务分析（含 LLM 归类 + 统计）
@@ -243,14 +278,8 @@ export class AgentTaskMonitor {
       return { taskId: task.taskId, projectName: '', durationMinutes, lastCheckpoint };
     });
 
-    // LLM 归类（带缓存）
-    const currentTaskIds = tasks.map(t => t.taskId).sort().join(',');
-    let classifications = this.classificationCache;
-    if (currentTaskIds !== this.lastClassifiedTaskIds || classifications.length === 0) {
-      classifications = await classifyAgentTasks(tasks.map(t => t.summary));
-      this.classificationCache = classifications;
-      this.lastClassifiedTaskIds = currentTaskIds;
-    }
+    // LLM 归类（带缓存 + in-flight 去重，避免并发 IPC 触发两次 LLM）
+    const classifications = await this.getClassifications(tasks);
 
     // 将归类结果绑定到 taskDetails
     for (const detail of taskDetails) {
@@ -484,14 +513,8 @@ export class AgentTaskMonitor {
   async getDailyTaskAnalysis(days: number = 14): Promise<DailyTaskAnalysis> {
     const tasks = this.scanTasks();
 
-    // 复用主分析的 LLM 归类（带缓存），保证项目名/emoji 一致
-    const currentTaskIds = tasks.map(t => t.taskId).sort().join(',');
-    let classifications = this.classificationCache;
-    if (currentTaskIds !== this.lastClassifiedTaskIds || classifications.length === 0) {
-      classifications = await classifyAgentTasks(tasks.map(t => t.summary));
-      this.classificationCache = classifications;
-      this.lastClassifiedTaskIds = currentTaskIds;
-    }
+    // 复用主分析的 LLM 归类（带缓存 + in-flight 去重），保证项目名/emoji 一致
+    const classifications = await this.getClassifications(tasks);
 
     // 任务 → 各天切片（每个切片自带 date）
     const allSlices: Array<{ date: string; contribution: DailyTaskContribution }> = [];

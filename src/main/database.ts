@@ -12,6 +12,17 @@ const DB_PATH = path.join(DATA_DIR, 'focuscat.db');
 
 let database: Database.Database | null = null;
 
+/** 安全 JSON.parse：损坏时返回 fallback 并告警，避免主进程崩 */
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch (e) {
+    console.warn('[Database] JSON.parse failed, using fallback:', e instanceof Error ? e.message : String(e));
+    return fallback;
+  }
+}
+
 export function getDataDir(): string {
   return DATA_DIR;
 }
@@ -49,11 +60,17 @@ export function getDatabase(): Database.Database {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
 
-  database = new Database(DB_PATH);
-  database.pragma('journal_mode = WAL');
-  database.pragma('foreign_keys = ON');
-  initializeSchema(database);
-  return database;
+  try {
+    database = new Database(DB_PATH);
+    database.pragma('journal_mode = WAL');
+    database.pragma('foreign_keys = ON');
+    initializeSchema(database);
+    return database;
+  } catch (e) {
+    // DB 文件损坏/锁定时抛出会向上冒泡可能崩主进程；此处记录诊断后重抛，调用方应 try/catch
+    console.error('[Database] open failed:', e instanceof Error ? e.message : String(e));
+    throw e;
+  }
 }
 
 function initializeSchema(db: Database.Database): void {
@@ -274,12 +291,12 @@ export function getRecentReports(limit: number = 7): DailyReport[] {
 }
 
 function parseDailyReportRow(row: any): DailyReport {
-  const extended = row.extended_data ? JSON.parse(row.extended_data) : {};
+  const extended = safeJsonParse<{ workTimeline?: any; diagnosis?: any; structuredSuggestions?: any }>(row.extended_data, {});
   return {
     date: row.date,
     narrative: row.narrative,
-    modeStats: JSON.parse(row.mode_stats) as WorkModeStats[],
-    suggestions: JSON.parse(row.suggestions) as string[],
+    modeStats: safeJsonParse<WorkModeStats[]>(row.mode_stats, []),
+    suggestions: safeJsonParse<string[]>(row.suggestions, []),
     totalWorkMinutes: row.total_work_minutes,
     deepWorkMinutes: row.deep_work_minutes,
     longestFlowMinutes: row.longest_flow_minutes,
@@ -404,7 +421,7 @@ export function getScreenshotInsights(startTs: number, endTs: number): Screensho
     isProductive: r.is_productive === 1,
     engagementLevel: r.engagement_level,
     multitaskingLevel: r.multitasking_level,
-    contentDrilldown: r.content_drilldown ? JSON.parse(r.content_drilldown) : null,
+    contentDrilldown: r.content_drilldown ? safeJsonParse(r.content_drilldown, null) : null,
   }));
 }
 
@@ -419,7 +436,7 @@ export function getGitSnapshots(startTs: number, endTs: number): GitSnapshot[] {
     projectPath: r.project_path,
     projectName: r.project_name,
     currentBranch: r.current_branch,
-    recentCommits: JSON.parse(r.recent_commits),
+    recentCommits: safeJsonParse(r.recent_commits, []),
     uncommittedChanges: {
       changedFiles: r.uncommitted_changed_files,
       insertions: r.uncommitted_insertions,
@@ -694,16 +711,27 @@ export function runDataCleanup(): { archivedDays: number; deletedRows: number } 
   `).pluck().all(cutoffTs) as string[];
 
   for (const dateStr of dates) {
-    // 检查是否已归档
-    const existing = db.prepare('SELECT 1 FROM archived_daily_stats WHERE date = ?').get(dateStr);
-    if (existing) continue;
-
     // 计算当天时间范围
     const [year, month, day] = dateStr.split('-').map(Number);
     const dayStart = new Date(year, month - 1, day).getTime();
     const dayEnd = dayStart + 24 * 60 * 60 * 1000;
 
-    // 聚合各表指标
+    // 检查是否已归档
+    const existing = db.prepare('SELECT 1 FROM archived_daily_stats WHERE date = ?').get(dateStr);
+
+    if (existing) {
+      // 已归档但原始数据仍残留（历史部分失败遗留）→ 仅清理原始行，不重复归档
+      const cleanupLeftover = db.transaction(() => {
+        const r1 = db.prepare('DELETE FROM window_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+        const r2 = db.prepare('DELETE FROM keyboard_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+        const r3 = db.prepare('DELETE FROM mouse_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+        deletedRows += r1.changes + r2.changes + r3.changes;
+      });
+      cleanupLeftover();
+      continue;
+    }
+
+    // 聚合各表指标（在事务前读取）
     const windowCount = (db.prepare(
       'SELECT COUNT(*) FROM window_events WHERE timestamp >= ? AND timestamp < ?'
     ).pluck().get(dayStart, dayEnd) as number) || 0;
@@ -718,24 +746,26 @@ export function runDataCleanup(): { archivedDays: number; deletedRows: number } 
 
     const activeMin = calcActiveMinutes(db, dayStart, dayEnd);
 
-    // 写入归档表
-    db.prepare(`
-      INSERT OR IGNORE INTO archived_daily_stats
-        (date, window_event_count, keyboard_event_count, mouse_event_count, total_key_count, total_click_count, total_move_pixels, active_minutes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      dateStr, windowCount, keyboardStats.cnt, mouseStats.cnt,
-      keyboardStats.total_keys, mouseStats.total_clicks, mouseStats.total_pixels,
-      activeMin, Date.now()
-    );
+    // 写入归档表 + 删除原始数据在同一事务内，避免 insert 成功 delete 失败导致统计双计/数据残留
+    const archiveDay = db.transaction(() => {
+      db.prepare(`
+        INSERT OR IGNORE INTO archived_daily_stats
+          (date, window_event_count, keyboard_event_count, mouse_event_count, total_key_count, total_click_count, total_move_pixels, active_minutes, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        dateStr, windowCount, keyboardStats.cnt, mouseStats.cnt,
+        keyboardStats.total_keys, mouseStats.total_clicks, mouseStats.total_pixels,
+        activeMin, Date.now()
+      );
 
-    // 删除已归档的原始数据
-    const r1 = db.prepare('DELETE FROM window_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
-    const r2 = db.prepare('DELETE FROM keyboard_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
-    const r3 = db.prepare('DELETE FROM mouse_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+      const r1 = db.prepare('DELETE FROM window_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+      const r2 = db.prepare('DELETE FROM keyboard_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
+      const r3 = db.prepare('DELETE FROM mouse_events WHERE timestamp >= ? AND timestamp < ?').run(dayStart, dayEnd);
 
-    deletedRows += r1.changes + r2.changes + r3.changes;
-    archivedDays++;
+      deletedRows += r1.changes + r2.changes + r3.changes;
+      archivedDays++;
+    });
+    archiveDay();
   }
 
   if (archivedDays > 0) {

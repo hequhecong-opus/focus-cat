@@ -22,6 +22,10 @@ export interface FridayBridgeConfig {
  */
 export class FridayBridge {
   private config: FridayBridgeConfig;
+  /** 连续失败计数：达到阈值后短路熔断 */
+  private consecutiveFailures: number = 0;
+  /** 熔断打开后的冷却截止时间（ms 时间戳）；冷却期内跳过发布，避免高频事件堆积 5s fetch */
+  private circuitOpenUntil: number = 0;
 
   constructor(config: FridayBridgeConfig) {
     this.config = config;
@@ -29,10 +33,16 @@ export class FridayBridge {
 
   /**
    * 发布事件到星期五 Server
-   * 超时 5s，失败仅 log.warn 不阻塞主流程
+   * 超时 5s，失败仅 log.warn 不阻塞主流程。
+   * 简单熔断：连续失败 N 次后进入 30s 冷却，冷却期内直接跳过（friday 宕机时避免堆积并发 fetch）。
    */
   async publishEvent(event: FridayEventEnvelope): Promise<void> {
     if (!this.config.enabled) {
+      return;
+    }
+
+    // 熔断冷却期内直接跳过，不再发起 fetch
+    if (Date.now() < this.circuitOpenUntil) {
       return;
     }
 
@@ -50,8 +60,22 @@ export class FridayBridge {
       });
 
       clearTimeout(timeoutId);
+
+      // friday 可达（未抛错）→ 重置失败计数与熔断
+      this.consecutiveFailures = 0;
+      this.circuitOpenUntil = 0;
     } catch (error) {
       console.warn('[FridayBridge] Failed to publish event:', error instanceof Error ? error.message : String(error));
+      this.recordFailure();
+    }
+  }
+
+  /** 记录一次失败，达到阈值（3 次）后打开 30s 熔断冷却 */
+  private recordFailure(): void {
+    this.consecutiveFailures++;
+    if (this.consecutiveFailures >= 3) {
+      this.circuitOpenUntil = Date.now() + 30_000;
+      console.warn(`[FridayBridge] ${this.consecutiveFailures} consecutive failures, circuit open for 30s`);
     }
   }
 

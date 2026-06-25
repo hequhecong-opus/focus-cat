@@ -24,7 +24,7 @@ interface NotifyRequestBody {
   title?: string;
   /** 等级 1-4，默认 2（normal 区间，走灵动岛） */
   level?: 1 | 2 | 3 | 4;
-  /** emoji，默认 🐱 */
+  /** emoji，可选；不传则无 emoji（friday 通知不显示猫 icon，区别于 cat-advisor） */
   emoji?: string;
   /**
    * 通道：notch=强制灵动岛，spirit=强制灵宠，auto=按 level 自动分类（默认）。
@@ -139,7 +139,7 @@ export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.
       const alert: CatAlert = {
         level,
         message,
-        emoji: typeof parsed.emoji === 'string' && parsed.emoji ? parsed.emoji : '🐱',
+        emoji: typeof parsed.emoji === 'string' && parsed.emoji ? parsed.emoji : '',
         timestamp: Date.now(),
         category: resolveCategory(parsed.channel, level),
       };

@@ -139,13 +139,15 @@ export function buildSpiritPetInlineJS(
     'box-shadow:0 12px 36px rgba(0,0,0,0.28),0 4px 12px rgba(0,0,0,0.12);' +
     'display:flex;align-items:center;gap:10px;will-change:transform,opacity;' +
     'transition:transform 0.4s cubic-bezier(0.175,0.885,0.32,1.275),opacity 0.3s ease-out;';
-  const bubbleEmoji = document.createElement('span');
-  bubbleEmoji.style.cssText = 'font-size:22px;flex-shrink:0;';
-  bubbleEmoji.textContent = BUBBLE.emoji || '🐱';
   const bubbleText = document.createElement('span');
   bubbleText.style.cssText = 'flex:1;word-break:break-word;';
   bubbleText.textContent = BUBBLE.message || '';
-  bubbleEl.appendChild(bubbleEmoji);
+  if (BUBBLE.emoji) {
+    const bubbleEmoji = document.createElement('span');
+    bubbleEmoji.style.cssText = 'font-size:22px;flex-shrink:0;';
+    bubbleEmoji.textContent = BUBBLE.emoji;
+    bubbleEl.appendChild(bubbleEmoji);
+  }
   bubbleEl.appendChild(bubbleText);
   document.body.appendChild(bubbleEl);
   // 气泡位置：模型中心(屏幕中央)正上方，模型半高之上

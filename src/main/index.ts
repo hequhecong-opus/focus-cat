@@ -1096,7 +1096,7 @@ html, body {
     level = level || 2;
     if (alertTimer) { clearTimeout(alertTimer); alertTimer = null; }
 
-    alertEmoji.textContent = emoji || '🐱';
+    if (emoji) { alertEmoji.textContent = emoji; alertEmoji.style.display = ''; } else { alertEmoji.style.display = 'none'; }
     alertMessage.textContent = message || '';
     alertLevel.className = 'alert-level level-' + level;
 

@@ -844,7 +844,7 @@ function formatTime(timestamp: number): string {
  */
 export async function evaluateFlowState(context: FlowEvalContext): Promise<FlowEvalResult> {
   // 灰度开关（P1-T2）：FRIDAY_FLOW_MIGRATED=true 时心流评估走 friday C4 /api/inference/flow-evaluate。
-  if (process.env.FRIDAY_FLOW_MIGRATED === 'true') {
+  if (process.env.FRIDAY_FLOW_MIGRATED !== 'false') {
     const fridayResult = await callFridayFlowEval(context);
     return fridayResult ?? buildFallbackEvalResult(context); // friday 不可达/失败 → 规则降级
   }
@@ -1062,7 +1062,7 @@ export async function classifyAgentTasks(
   if (taskSummaries.length === 0) return [];
 
   // 灰度开关（P1-T2）：FRIDAY_CLASSIFY_MIGRATED=true 时归类走 friday C6 /api/inference/classify-tasks。
-  if (process.env.FRIDAY_CLASSIFY_MIGRATED === 'true') {
+  if (process.env.FRIDAY_CLASSIFY_MIGRATED !== 'false') {
     const fridayResult = await callFridayClassifyTasks(taskSummaries);
     return fridayResult ?? buildFallbackClassification(taskSummaries);
   }

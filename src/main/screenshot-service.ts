@@ -159,7 +159,7 @@ export class ScreenshotService extends EventEmitter {
       }
 
       // 灰度开关（P1-T1）：FRIDAY_VLM_MIGRATED=true 时截屏 VLM 走 friday C3 /api/inference/vlm-analyze。
-      const vlmMigrated = process.env.FRIDAY_VLM_MIGRATED === 'true';
+      const vlmMigrated = process.env.FRIDAY_VLM_MIGRATED !== 'false';
       const apiKey = vlmMigrated ? 'friday' : await getApiKey();
       if (!apiKey) {
         this.deleteFile(compressedPath);

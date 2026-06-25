@@ -197,7 +197,7 @@ export class ReportScheduler {
     // 灰度开关（P2-T1）：FRIDAY_DAILY_REPORT_MIGRATED=true 时日报走 friday A 形态 agent loop
     // （daily-report skill v2 + friday_submit_daily_report）。推 schedule.daily_report 事件触发，
     // 跳过本地 generateDailyReport。报告写入 friday historical-notes（focus-cat 前端回显留后续 polish）。
-    if (process.env.FRIDAY_DAILY_REPORT_MIGRATED === 'true') {
+    if (process.env.FRIDAY_DAILY_REPORT_MIGRATED !== 'false') {
       await this.publishDailyReportEvent(dateStr);
       // 标记今日已生成，避免 17:00-23:59 idle 60s 重复推 friday 事件
       this.todayReportGenerated = true;

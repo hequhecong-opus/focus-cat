@@ -236,7 +236,7 @@ export class CatAdvisor extends EventEmitter {
         //   friday 接管心流转换决策时本地不弹——friday event-subscriber 已收到
         //   focus_cat.flow_state_change 事件并注入 agent 循环，由 friday 决定是否 notify_cat。
         //   friday 不可达（熔断打开/未配置）→ 本地兜底节流规则弹，保证不黑屏。
-        const migrated = process.env.FRIDAY_FLOW_ALERT_MIGRATED === 'true';
+        const migrated = process.env.FRIDAY_FLOW_ALERT_MIGRATED !== 'false';
         const fridayReachable = this.fridayReachableCheck?.() ?? false;
         if (migrated && fridayReachable) {
           console.log(`[CatAdvisor] Flow alert suppressed (friday reachable, migrated): ${flowAlert.message}`);
@@ -404,7 +404,7 @@ export class CatAdvisor extends EventEmitter {
       const apiKey = await getApiKey();
       // 灰度开关（P0-T3 / migration-plan §4）：默认关闭，行为不变；
       // FRIDAY_HEARTBEAT_MIGRATED=true 时心跳决策走 friday C5 /api/inference/heartbeat-decide。
-      const migrated = process.env.FRIDAY_HEARTBEAT_MIGRATED === 'true';
+      const migrated = process.env.FRIDAY_HEARTBEAT_MIGRATED !== 'false';
       const source = migrated ? 'friday' : apiKey ? 'LLM' : 'local-fallback';
       console.log(`[CatAdvisor] Heartbeat start (${source}), context events: ${this.contextEvents.length}`);
 

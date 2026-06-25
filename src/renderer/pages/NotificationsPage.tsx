@@ -160,7 +160,7 @@ function NotificationCard({
       <div className="notif-card-bar" />
       <div className="notif-card-body">
         <div className="notif-card-head">
-          <span className="notif-emoji">{record.emoji}</span>
+          {record.source === 'friday' ? null : <span className="notif-emoji">{record.emoji}</span>}
           <span className="notif-title">
             {record.title || record.body.slice(0, 30)}
           </span>

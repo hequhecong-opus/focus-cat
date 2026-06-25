@@ -862,7 +862,7 @@ export function insertFridayNotification(
       alert.level,
       title,
       body,
-      alert.emoji || '🐱',
+      alert.emoji,
       channel,
       source,
       ttlMs,

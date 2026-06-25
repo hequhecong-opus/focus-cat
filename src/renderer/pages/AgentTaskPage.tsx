@@ -23,8 +23,9 @@ const STATUS_CONFIG: Record<string, { emoji: string; label: string; className: s
   '用户中止': { emoji: '⏹️', label: '已中止', className: 'at-status-cancelled' },
 };
 
-type TabKey = 'overview' | 'daily';
-type ViewMode = 'board' | 'list';
+// 扁平化：删除原 inner tab(总览/每日产能)，把 daily 纳入 view 切换，
+// 与 TimelinePage 的「分布/列表」单层 view 模式对齐——一页只有一个 view 切换条。
+type ViewMode = 'board' | 'list' | 'daily';
 
 export function AgentTaskPage() {
   // 进入页面时同步读取本地缓存：有缓存则瞬间渲染上次数据。
@@ -40,7 +41,6 @@ export function AgentTaskPage() {
   const [cachedAt, setCachedAt] = useState<number | null>(cache?.cachedAt ?? null);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [filterProject, setFilterProject] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [view, setView] = useState<ViewMode>('list');
   // mounted 守卫：防止卸载后异步回调再 setState 触发 React 警告/内存泄漏。
   const mountedRef = useRef(true);
@@ -163,56 +163,43 @@ export function AgentTaskPage() {
         </div>
       </div>
 
-      <div className="at-tabs">
-        <button
-          className={`at-tab ${activeTab === 'overview' ? 'at-tab-active' : ''}`}
-          onClick={() => setActiveTab('overview')}
-        >
-          总览
+      {/* 扁平化：原 L2 inner tab(总览/每日产能) + L3 view(看板/列表) 合并为单一 3-way view 切换。
+          与 TimelinePage 的「分布/列表」单层 view 模式对齐，减一层认知负担。 */}
+      <div className="review-tabs at-view-tabs">
+        <button className={`review-tab ${view === 'board' ? 'review-tab-active' : ''}`} onClick={() => setView('board')}>
+          📊 看板
         </button>
-        <button
-          className={`at-tab ${activeTab === 'daily' ? 'at-tab-active' : ''}`}
-          onClick={() => setActiveTab('daily')}
-        >
-          每日产能
+        <button className={`review-tab ${view === 'list' ? 'review-tab-active' : ''}`} onClick={() => setView('list')}>
+          📋 列表
+        </button>
+        <button className={`review-tab ${view === 'daily' ? 'review-tab-active' : ''}`} onClick={() => setView('daily')}>
+          📅 每日产能
         </button>
       </div>
 
-      {activeTab === 'overview' && (
+      {view === 'board' && <AgentTaskBoard analysis={displayAnalysis} />}
+
+      {view === 'list' && (
         <>
-          <div className="review-tabs at-view-tabs">
-            <button className={`review-tab ${view === 'board' ? 'review-tab-active' : ''}`} onClick={() => setView('board')}>
-              📊 看板
-            </button>
-            <button className={`review-tab ${view === 'list' ? 'review-tab-active' : ''}`} onClick={() => setView('list')}>
-              📋 列表
-            </button>
-          </div>
-          {view === 'board'
-            ? <AgentTaskBoard analysis={displayAnalysis} />
-            : (
-              <>
-                <OverviewStats stats={overallStats} />
-                <ProjectDistribution
-                  groups={projectGroups}
-                  totalTasks={overallStats.totalTasks}
-                  activeFilter={filterProject}
-                  onFilter={setFilterProject}
-                />
-                <TaskList
-                  tasks={filteredTasks}
-                  taskDetails={taskDetails}
-                  expandedTaskId={expandedTaskId}
-                  onToggleExpand={(taskId) =>
-                    setExpandedTaskId(prev => (prev === taskId ? null : taskId))
-                  }
-                />
-              </>
-            )}
+          <OverviewStats stats={overallStats} />
+          <ProjectDistribution
+            groups={projectGroups}
+            totalTasks={overallStats.totalTasks}
+            activeFilter={filterProject}
+            onFilter={setFilterProject}
+          />
+          <TaskList
+            tasks={filteredTasks}
+            taskDetails={taskDetails}
+            expandedTaskId={expandedTaskId}
+            onToggleExpand={(taskId) =>
+              setExpandedTaskId(prev => (prev === taskId ? null : taskId))
+            }
+          />
         </>
       )}
 
-      {activeTab === 'daily' && (
+      {view === 'daily' && (
         <DailyProductivityTab analysis={dailyAnalysis} loading={classifying || refreshing} />
       )}
     </div>
@@ -232,9 +219,10 @@ function AgentTaskSkeleton() {
         <span className="at-skeleton-hint">加载中…</span>
       </div>
 
-      <div className="at-tabs">
-        <span className="at-skeleton-tab">总览</span>
-        <span className="at-skeleton-tab">每日产能</span>
+      <div className="review-tabs at-view-tabs">
+        <span className="at-skeleton-tab">📊 看板</span>
+        <span className="at-skeleton-tab">📋 列表</span>
+        <span className="at-skeleton-tab">📅 每日产能</span>
       </div>
 
       {/* 统计行占位 */}

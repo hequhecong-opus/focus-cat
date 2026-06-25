@@ -80,6 +80,16 @@ export class FridayBridge {
   }
 
   /**
+   * friday 是否"看起来可达"——熔断闭合且 bridge 已启用。
+   * 供 cat-advisor 心流转换 alert 灰度门控使用：可达时本地抑制（信任 friday agent 决策），
+   * 不可达时本地兜底（避免 friday 宕机期间心流转换完全无提示）。
+   * 语义与 publishEvent 的熔断跳过一致：circuitOpenUntil 之前=最近失败=视为不可达。
+   */
+  isReachable(): boolean {
+    return this.config.enabled && Date.now() >= this.circuitOpenUntil;
+  }
+
+  /**
    * 构建截屏理解事件
    */
   buildScreenshotInsightEvent(insight: ScreenshotInsight, workspaceDir: string): FridayEventEnvelope {

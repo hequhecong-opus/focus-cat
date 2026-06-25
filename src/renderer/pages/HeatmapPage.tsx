@@ -56,10 +56,12 @@ export function HeatmapPage() {
         <div className="heatmap-container">
           <div className="heatmap-header">
             <h3>时段记录</h3>
+            {/* REV-HEAT-02 fix: legend 加上刻度文字 0/5/12/25+，方便用户估算。 */}
             <div className="heatmap-legend">
               <span>少</span>
               {[0,1,2,3,4,5,6,7].map(l => <span key={l} className={`heatmap-legend-block heat-${l}`} />)}
               <span>多</span>
+              <span className="heatmap-legend-ticks" aria-hidden="true">0 · 5 · 12 · 25+</span>
             </div>
           </div>
 

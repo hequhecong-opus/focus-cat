@@ -59,17 +59,22 @@ html, body {
 }
 
 .sidebar-top-drag {
-  height: 52px;
+  /* G-01 fix: 从 52px 调到 32px，让品牌区与「当下」首项不再被推太低。 */
+  height: 32px;
   -webkit-app-region: drag;
   flex-shrink: 0;
 }
 
 .main-top-drag {
-  height: 52px;
+  /* G-03 fix: 与 sidebar-top-drag 同步降低，且去掉危险负边距 hack — 改 sticky。 */
+  height: 32px;
   -webkit-app-region: drag;
   flex-shrink: 0;
-  margin: -32px -48px 0;
-  padding: 0 48px;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  margin: calc(var(--fc-space-8) * -1) calc(var(--fc-space-12) * -1) 0;
+  padding: 0 var(--fc-space-12);
 }
 
 .sidebar-brand {
@@ -77,7 +82,8 @@ html, body {
   align-items: center;
   gap: var(--fc-space-3);
   padding: var(--fc-space-2) var(--fc-space-5);
-  margin-bottom: var(--fc-space-4);
+  /* G-01 fix: 缩短 brand→nav 间距，整体视觉重心上移。 */
+  margin-bottom: var(--fc-space-2);
 }
 
 .brand-emoji {
@@ -215,6 +221,15 @@ html, body {
   margin-bottom: var(--fc-space-8);
 }
 
+/* P0-FOCUS-01 fix: 在「当下」首屏 focus-ring 之下 stats-row 显式建立隔离层叠 +
+   明确 margin-top，避免上方 ring 的 breathing emoji 视觉错位到统计行里。 */
+.focus-ring-container + .divider + .stats-row,
+.focus-ring-container + .stats-row {
+  margin-top: var(--fc-space-6);
+  isolation: isolate;
+  position: relative;
+}
+
 .stat-item {
   display: flex;
   flex-direction: column;
@@ -306,6 +321,16 @@ html, body {
 }
 
 /* ─── 10. Focus Session Ring (circular progress) ─── */
+/* P0-FOCUS-01 fix: container 必须建立独立 stacking context + 固定最小高度，
+   防止内部 absolute 定位的 cat-character / breathing 动画在某些缩放比下越过
+   容器底部、视觉上"漂"到下方 stats-row 行高里造成 emoji 错位。 */
+.focus-ring-container {
+  min-height: 280px;
+  isolation: isolate;
+  overflow: hidden;
+  position: relative;
+}
+
 .focus-ring {
   position: relative;
   display: flex;
@@ -525,10 +550,37 @@ html, body {
 }
 
 /* ─── 18. Focus Session States ─── */
-.session-idle .focus-ring-progress { stroke: var(--fc-text-tertiary); opacity: 0.3; }
+/* P1-FOCUS-03 fix: idle 态 ring 整体弱化（track + content emoji 不再显得正在循环）。 */
+.session-idle .focus-ring-progress { stroke: var(--fc-text-tertiary); opacity: 0; }
+.session-idle .focus-ring-track { opacity: 0.4; }
 .session-active .focus-ring-progress { stroke: var(--fc-brand-primary); filter: drop-shadow(0 0 8px var(--fc-brand-primary-glow)); }
+/* P1-FOCUS-04 fix: paused 显式 dashed + 弱化色，与 active 区分。 */
+.session-paused .focus-ring-progress {
+  stroke: var(--fc-text-tertiary);
+  stroke-dasharray: 6 4;
+  filter: none;
+  opacity: 0.7;
+}
 .session-break .focus-ring-progress { stroke: var(--fc-brand-secondary); filter: drop-shadow(0 0 8px var(--fc-brand-secondary-glow)); }
 .session-distracted .focus-ring-progress { stroke: var(--fc-warning); filter: drop-shadow(0 0 8px var(--fc-brand-accent-glow)); }
+
+/* P1-FOCUS-06 fix: 心流 alert 卡片 — 给 description 一个明确的归属和 affordance。 */
+.flow-alert-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fc-space-2);
+  margin: var(--fc-space-4) auto var(--fc-space-2);
+  padding: var(--fc-space-3) var(--fc-space-4);
+  max-width: 460px;
+  background: rgba(110, 231, 183, 0.08);
+  border: 1px solid rgba(110, 231, 183, 0.25);
+  border-radius: var(--fc-radius-md);
+  font-size: var(--fc-text-sm);
+  color: var(--fc-text-secondary);
+}
+.flow-alert-icon { font-size: 16px; }
+.flow-alert-text { line-height: var(--fc-leading-normal); }
 
 /* ─── 19. Timeline Items ─── */
 .timeline-item {
@@ -645,6 +697,27 @@ html, body {
   font-size: 24px;
 }
 
+/* P1-FOCUS-02: 单行横排 preset 按钮（icon · label · minutes），
+   降低高度、保留 hover 表现，与 column 版本通过 modifier 区分。 */
+.quick-action-btn-row {
+  flex-direction: row;
+  gap: var(--fc-space-2);
+  padding: var(--fc-space-3) var(--fc-space-4);
+}
+.quick-action-btn-row .quick-action-icon {
+  font-size: 18px;
+}
+.quick-action-btn-ghost {
+  background: transparent;
+  border-style: dashed;
+  color: var(--fc-text-tertiary);
+}
+.quick-action-btn-ghost:hover {
+  color: var(--fc-text-primary);
+  border-color: var(--fc-brand-primary);
+  background: rgba(110, 231, 183, 0.05);
+}
+
 /* ─── 24. Review Tabs (回顾页 tab 切换) ─── */
 .review-tabs {
   display: flex;
@@ -690,15 +763,19 @@ html, body {
 }
 
 /* ─── 25. Today Hero / Overview (今日概览) ─── */
+/* REV-TODAY-03 fix: hero 用玻璃质感、overview 用 surface、report 在下方各自 surface，
+   通过透明度与边框透出层级差异（避免三块同色叠成"砖块墙"）。 */
 .today-hero {
   display: flex;
   align-items: center;
   gap: var(--fc-space-5);
   padding: var(--fc-space-6);
-  background: var(--fc-bg-surface);
-  border: 1px solid var(--fc-border-subtle);
+  background: var(--fc-glass-bg, var(--fc-bg-surface));
+  backdrop-filter: blur(var(--fc-glass-blur));
+  border: 1px solid var(--fc-glass-border, var(--fc-border-subtle));
   border-radius: var(--fc-radius-lg);
   margin-bottom: var(--fc-space-6);
+  box-shadow: var(--fc-shadow-sm, none);
 }
 
 .today-hero-emoji {
@@ -872,10 +949,12 @@ html, body {
 }
 
 /* 5 维度评分卡片 */
+/* REV-TODAY-05 fix: minmax 提到 180px + align-items stretch，避免窗 <1100px 出现 3+2 错位。 */
 .dimension-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--fc-space-3);
+  align-items: stretch;
 }
 
 .dimension-card {
@@ -973,6 +1052,13 @@ html, body {
 .period-quality-medium { color: var(--fc-warning); }
 .period-quality-low { color: var(--fc-danger); }
 
+/* REV-TODAY-06 fix: 专属 class，不再借用 .dimension-detail（避免语义债）。 */
+.period-interruption-detail {
+  font-size: var(--fc-text-xs);
+  color: var(--fc-warning);
+  line-height: var(--fc-leading-normal);
+}
+
 /* ─── 27. Heatmap (热力图) ─── */
 .heatmap-header {
   display: flex;
@@ -1025,13 +1111,16 @@ html, body {
 
 .heatmap-cells {
   display: grid;
-  grid-template-columns: repeat(24, 1fr);
+  grid-template-columns: repeat(24, minmax(18px, 1fr));
   gap: 2px;
+  /* REV-HEAT-01 fix: 窄窗 / 高 DPI 下保留单元格最小可读宽度，溢出可横向滚动。 */
+  overflow-x: auto;
 }
 
 .heatmap-cell {
   aspect-ratio: 1 / 1;
   min-height: 16px;
+  min-width: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1041,16 +1130,35 @@ html, body {
   font-weight: var(--fc-weight-medium);
 }
 
-.heatmap-time-axis {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  gap: var(--fc-space-3);
-  margin-top: var(--fc-space-2);
+/* REV-TODAY-07 fix: TodayPage 内嵌 mini 变体，单元格更小 + 字号缩小，
+   降低与下方 HeatmapPage 的内容重复感。 */
+.heatmap-row-mini .heatmap-cell {
+  min-height: 10px;
+  min-width: 12px;
+  font-size: 8px;
+}
+.heatmap-row-mini .heatmap-cells {
+  grid-template-columns: repeat(24, minmax(12px, 1fr));
 }
 
-.heatmap-time-axis::before { content: ''; }
+/* REV-HEAT-02 fix: legend 加刻度文字。 */
+.heatmap-legend-ticks {
+  margin-left: var(--fc-space-2);
+  font-family: var(--fc-font-mono);
+  font-size: 9px;
+  color: var(--fc-text-tertiary);
+}
 
-.heatmap-time-axis > .heatmap-time-label:first-child { margin-left: 96px; }
+.heatmap-time-axis {
+  /* REV-HEAT-03 fix: 改单层 grid（96px placeholder + 24 column）替代 ::before hack。
+     之前是 grid-template-columns: 96px 1fr，再用 ::before 撑出第一列；维护脆。
+     现在子元素直接对应每一格 24h 列，左侧用 padding-left 留 96px 对齐 heatmap-row。 */
+  display: grid;
+  grid-template-columns: repeat(24, minmax(18px, 1fr));
+  gap: 2px;
+  margin-top: var(--fc-space-2);
+  padding-left: calc(96px + var(--fc-space-3));
+}
 
 .heatmap-time-axis {
   font-size: var(--fc-text-xs);
@@ -1121,7 +1229,15 @@ html, body {
   font-size: var(--fc-text-xs);
   font-family: var(--fc-font-mono);
   color: var(--fc-text-tertiary);
-  padding-top: var(--fc-space-3);
+  /* REV-TL-02 fix: time 与 dot 在长卡片中保持对齐 — center 而不是顶贴。 */
+  align-self: center;
+  padding-top: 0;
+}
+
+/* REV-TL-01 fix: filter 非 today 时灰化 date-range 暗示不可用。 */
+.date-range-row-disabled .date-input {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .timeline-dot-line {
@@ -1498,6 +1614,46 @@ html, body {
 
 .about-privacy p { margin: 2px 0; }
 
+/* SET-06 fix: <ul> 语义化 — 与裸 p 视觉等价但有列表语义，无 marker、间距统一 8px。 */
+ul.about-privacy {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fc-space-2);
+}
+ul.about-privacy li {
+  margin: 0;
+  padding: 0;
+}
+
+/* SET-05 fix: section h3 内 emoji 控制字号 + 对齐基线，避免与中文字漂移。 */
+.settings-section h3 .section-emoji,
+.section-emoji {
+  display: inline-block;
+  font-size: 16px;
+  line-height: 1;
+  margin-right: var(--fc-space-2);
+  vertical-align: -1px;
+}
+
+/* SET-01 fix: 灵宠按钮统一样式 — 使用 --pet-accent CSS 变量复用 .btn-toggle 模式。 */
+.btn-pet {
+  --pet-accent: rgba(255, 255, 255, 0.4);
+  min-width: 130px;
+  text-align: left;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border-color: rgba(255, 255, 255, 0.15);
+}
+.btn-pet-active {
+  border-color: var(--pet-accent);
+  color: var(--pet-accent);
+  background: color-mix(in srgb, var(--pet-accent) 10%, transparent);
+}
+
 /* ─── 32. Setup Onboarding ─── */
 .setup-page {
   max-width: 480px;
@@ -1566,7 +1722,9 @@ html, body {
   gap: var(--fc-space-2);
   padding: var(--fc-space-3) var(--fc-space-4);
   background: rgba(110, 231, 183, 0.06);
+  /* SETUP-03 fix: 加左 accent border，与上方 feature-item 形成层级差。 */
   border: 1px solid rgba(110, 231, 183, 0.15);
+  border-left: 3px solid var(--fc-brand-primary);
   border-radius: var(--fc-radius-md);
   font-size: var(--fc-text-xs);
   color: var(--fc-text-secondary);
@@ -1780,6 +1938,44 @@ html, body {
   gap: var(--fc-space-2);
   margin-top: var(--fc-space-3);
 }
+
+/* P1-AGENT-01: 任务列表按天分组 + 折叠 header（今天/昨天/前天/MM-DD） */
+.at-task-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fc-space-2);
+}
+.at-task-day-header {
+  display: flex;
+  align-items: center;
+  gap: var(--fc-space-2);
+  padding: var(--fc-space-2) var(--fc-space-3);
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed var(--fc-border-subtle);
+  color: var(--fc-text-secondary);
+  font-size: var(--fc-text-xs);
+  font-weight: var(--fc-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.at-task-day-header:hover { color: var(--fc-text-primary); }
+.at-task-day-toggle {
+  width: 14px;
+  color: var(--fc-text-tertiary);
+  font-size: 12px;
+}
+.at-task-day-label { color: var(--fc-text-primary); font-size: var(--fc-text-sm); letter-spacing: 0; text-transform: none; }
+.at-task-day-count { margin-left: auto; color: var(--fc-text-tertiary); font-weight: var(--fc-weight-normal); }
+.at-task-day-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fc-space-2);
+  padding-top: var(--fc-space-2);
+}
 .at-task-card {
   background: var(--fc-bg-surface);
   border: 1px solid var(--fc-border-subtle);
@@ -1798,7 +1994,32 @@ html, body {
 }
 .at-task-stuck {
   border-color: var(--fc-danger);
-  animation: at-pulse 2s ease-in-out infinite;
+  box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.25);
+  /* REV-AT-02 fix: 去掉 2s 红色脉动动画（多个 stuck 任务会让整列抖），
+     改静态红边 + 一次性 fade-in 提示 icon。 */
+}
+.at-task-stuck::before {
+  content: '⚠';
+  position: absolute;
+  top: 6px; right: 8px;
+  font-size: 12px;
+  color: var(--fc-danger);
+  animation: fadeIn 240ms ease-out both;
+}
+.at-task-card { position: relative; }
+
+/* REV-AT-04 fix: expanded 时 summary 改为 wrap，展示完整标题。 */
+.at-task-summary-expanded {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: var(--fc-leading-normal);
+}
+
+/* REV-AT-07 fix: 缓存提示 / 刷新中 toggle 加 opacity transition，避免闪烁。 */
+.at-cache-age,
+.at-refresh-area .btn-small {
+  transition: opacity 200ms var(--fc-ease-in-out);
 }
 @keyframes at-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.35); }
@@ -2046,11 +2267,15 @@ html, body {
 }
 .at-bar-satline-label {
   position: absolute;
-  top: -14px;
-  left: 2px;
+  /* REV-AT-06 fix: 8h label 移到 satline 右侧、bar 上方 18px，避免被超长 overflow bar 遮挡或与 daily-meta 重叠。 */
+  top: -18px;
+  left: 4px;
   font-size: 10px;
   color: var(--fc-text-tertiary);
   white-space: nowrap;
+  background: var(--fc-bg-base);
+  padding: 0 3px;
+  border-radius: 2px;
 }
 
 .at-daily-meta {

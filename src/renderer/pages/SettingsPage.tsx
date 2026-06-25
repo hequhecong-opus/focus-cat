@@ -48,6 +48,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const loadSettings = async () => {
     const key = await window.focusCatApi.getApiKey();
     setApiKeyDisplay(key);
+    // SET-04 fix: 拉服务端 advisor 实际状态，避免每次打开默认开。
+    try {
+      const advisor = await (window.focusCatApi as any).getAdvisorEnabled?.();
+      if (typeof advisor === 'boolean') setAdvisorEnabled(advisor);
+    } catch { /* IPC 不存在时保持默认 */ }
   };
 
   const handleSaveApiKey = async () => {
@@ -120,11 +125,14 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       </div>
 
       <div className="settings-section">
-        <h3>🔑 API Key</h3>
+        <h3><span className="section-emoji">🔑</span>API Key</h3>
         <div className="setting-item">
           <div className="setting-label">当前 API Key</div>
           <div className="setting-value">
-            {apiKeyDisplay || <span className="text-muted">未配置</span>}
+            {/* SET-03 fix: 显式脱敏 — 仅展示 sk-***...{last4}。 */}
+            {apiKeyDisplay
+              ? maskApiKey(apiKeyDisplay)
+              : <span className="text-muted">未配置</span>}
           </div>
         </div>
         <div className="input-group">
@@ -160,7 +168,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       </div>
 
       <div className="settings-section">
-        <h3>🐾 教练陪伴</h3>
+        <h3><span className="section-emoji">🐾</span>教练陪伴</h3>
         <div className="setting-item setting-toggle">
           <div>
             <div className="setting-label">专注提醒</div>
@@ -174,7 +182,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       </div>
 
       <div className="settings-section">
-        <h3>🐉 灵宠选择</h3>
+        <h3><span className="section-emoji">🐉</span>灵宠选择</h3>
         <div className="setting-item">
           <div>
             <div className="setting-label">桌面灵宠等级</div>
@@ -199,32 +207,24 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               4: '#C084FC',
             };
             const accent = accentMap[p.level as 1 | 2 | 3 | 4];
+            // SET-01 fix: 用 CSS 自定义属性 --pet-accent 把颜色统一注入，
+            // 由 .btn-pet 类承载样式（避免 borderColor/color/background 三处重复指定）。
+            const styleVars = { ['--pet-accent' as any]: accent } as React.CSSProperties;
             return (
               <button
                 key={p.level}
-                className="btn-small"
+                className={`btn-small btn-pet ${isActive ? 'btn-pet-active' : ''}`}
                 onClick={() => handleSwitchPetLevel(p.level as 1 | 2 | 3 | 4)}
-                style={{
-                  borderColor: isActive ? accent : 'rgba(255,255,255,0.15)',
-                  color: isActive ? accent : undefined,
-                  background: isActive ? `${accent}1A` : undefined,
-                  minWidth: 130,
-                  textAlign: 'left',
-                  padding: '8px 12px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'flex-start',
-                  gap: 2,
-                }}
+                style={styleVars}
               >
                 <span style={{ fontSize: 13, fontWeight: 600 }}>
                   {p.emoji} Lv{p.level} · {p.displayName}
                 </span>
                 <span style={{ fontSize: 11, opacity: 0.7 }}>
+                  {/* SET-07 fix: 去掉裸 totalMs 数字（终端用户不关心），仅保留动作描述。 */}
                   {p.smashType === 'punch' && '拳头敲屏'}
                   {p.smashType === 'roar' && '咆哮震波'}
                   {p.smashType === 'fireball' && '火球轰炸'}
-                  {' · '}{(p.totalMs / 1000).toFixed(1)}s
                 </span>
               </button>
             );
@@ -232,8 +232,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </div>
       </div>
 
+      {/* SET-02 fix: Debug 仅在非生产构建可见，避免终端用户误触触发动画/连发。 */}
+      {process.env.NODE_ENV !== 'production' && (
       <div className="settings-section">
-        <h3>🐞 Debug · 灵动岛触发</h3>
+        <h3><span className="section-emoji">🐞</span>Debug · 灵动岛触发</h3>
         <div className="setting-item">
           <div>
             <div className="setting-label">桌面灵宠通知</div>
@@ -261,9 +263,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           </button>
         </div>
       </div>
+      )}
 
       <div className="settings-section">
-        <h3>ℹ️ 关于</h3>
+        <h3><span className="section-emoji">ℹ️</span>关于</h3>
         <div className="setting-item">
           <div className="setting-label">版本</div>
           <div className="setting-value">1.0.0</div>
@@ -272,12 +275,24 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           <div className="setting-label">数据存储</div>
           <div className="setting-value">~/.focuscat/</div>
         </div>
-        <div className="about-privacy">
-          <p>🔒 所有数据仅存本地，不会上传到任何服务器</p>
-          <p>📊 日报通过 Qwen API 生成，仅发送压缩后的屏幕摘要</p>
-          <p>🛡️ 不记录键盘输入内容，不读取剪贴板</p>
-        </div>
+        <ul className="about-privacy">
+          {/* SET-06 fix: 改为 <ul> 语义化列表（之前是裸 <p> 堆）。 */}
+          <li>🔒 所有数据仅存本地，不会上传到任何服务器</li>
+          <li>📊 日报通过 Qwen API 生成，仅发送压缩后的屏幕摘要</li>
+          <li>🛡️ 不记录键盘输入内容，不读取剪贴板</li>
+        </ul>
       </div>
     </div>
   );
+}
+
+// SET-03 fix helper: 显示 sk-***...{last4} 形态。
+function maskApiKey(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 8) return '***';
+  const last4 = trimmed.slice(-4);
+  // sk- 前缀保留，否则全前缀掩盖
+  if (trimmed.startsWith('sk-')) return `sk-***...${last4}`;
+  return `***...${last4}`;
 }

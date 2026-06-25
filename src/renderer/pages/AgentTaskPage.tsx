@@ -610,7 +610,10 @@ function ProjectDistribution({
                 <span className="at-project-emoji">{group.projectEmoji}</span>
                 <span className="at-project-name">{group.projectName}</span>
               </div>
-              <div className="at-project-bar-container">
+              <div
+                className="at-project-bar-container"
+                title={`${group.taskCount} 个任务（占 ${maxCount} 中的 ${Math.round(barWidth)}%）`}
+              >
                 <div
                   className="at-project-bar"
                   style={{ width: `${barWidth}%` }}
@@ -647,71 +650,127 @@ function TaskList({
     return timeB - timeA;
   });
 
+  // P1-AGENT-01: 按天分组（"今天 / 昨天 / MM-DD"），与时间线/热力图心智一致。
+  // 默认全部展开；用户可点击 header 折叠。
+  const groups = React.useMemo(() => {
+    const map = new Map<string, AgentTaskEntry[]>();
+    for (const t of sorted) {
+      const d = (t.startTime || '').slice(0, 10); // YYYY-MM-DD
+      if (!map.has(d)) map.set(d, []);
+      map.get(d)!.push(t);
+    }
+    // Map insertion order = sorted order; date keys降序
+    return Array.from(map.entries());
+  }, [sorted]);
+
+  const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set());
+  const toggleCollapse = (d: string) => {
+    setCollapsedDates(prev => {
+      const next = new Set(prev);
+      if (next.has(d)) next.delete(d); else next.add(d);
+      return next;
+    });
+  };
+
+  const renderCard = (task: AgentTaskEntry) => {
+    const detail = taskDetails.find(d => d.taskId === task.taskId);
+    const config = STATUS_CONFIG[task.status] || { emoji: '❓', label: task.status, className: '' };
+    const isExpanded = expandedTaskId === task.taskId;
+    const isAnomaly = task.status === '多次重试失败' || task.status === '等待人工决策';
+    const isStuck = task.status === '运作中' && (detail?.durationMinutes || 0) > 120;
+
+    let cardClass = 'at-task-card';
+    if (isStuck) cardClass += ' at-task-stuck';
+    else if (isAnomaly) cardClass += ' at-task-anomaly';
+
+    return (
+      <div key={task.taskId} className={cardClass} onClick={() => onToggleExpand(task.taskId)}>
+        <div className="at-task-header">
+          <div className="at-task-title-row">
+            <span className={`at-task-summary ${isExpanded ? 'at-task-summary-expanded' : ''}`}>{task.summary}</span>
+            <span className={`at-status-badge ${config.className}`}>
+              {config.emoji} {config.label}
+            </span>
+          </div>
+          <div className="at-task-meta">
+            {detail?.projectName && detail.projectName !== '未分类' && (
+              <span className="at-task-project">{detail.projectName}</span>
+            )}
+            <span className="at-task-duration">
+              {detail && detail.durationMinutes > 0
+                ? formatDuration(detail.durationMinutes)
+                : '进行中'}
+            </span>
+            <span className="at-task-time">{formatStartTime(task.startTime)}</span>
+          </div>
+        </div>
+
+        {isExpanded && detail?.lastCheckpoint && (
+          <div className="at-task-detail">
+            <div className="at-checkpoint">
+              <div className="at-checkpoint-label">最后 Checkpoint</div>
+              <div className="at-checkpoint-time">{detail.lastCheckpoint.timestamp}</div>
+              <div className="at-checkpoint-desc">{detail.lastCheckpoint.description}</div>
+              {detail.lastCheckpoint.nextAction && (
+                <div className="at-checkpoint-next">
+                  <strong>Next:</strong> {detail.lastCheckpoint.nextAction}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {isExpanded && (!detail?.lastCheckpoint) && (
+          <div className="at-task-detail">
+            <div className="at-checkpoint">
+              <div className="at-checkpoint-desc" style={{ color: '#aaa' }}>暂无 checkpoint 记录</div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="at-section">
       <h3 className="section-title">任务列表</h3>
       <div className="at-task-list">
-        {sorted.map(task => {
-          const detail = taskDetails.find(d => d.taskId === task.taskId);
-          const config = STATUS_CONFIG[task.status] || { emoji: '❓', label: task.status, className: '' };
-          const isExpanded = expandedTaskId === task.taskId;
-          const isAnomaly = task.status === '多次重试失败' || task.status === '等待人工决策';
-          const isStuck = task.status === '运作中' && (detail?.durationMinutes || 0) > 120;
-
-          let cardClass = 'at-task-card';
-          if (isStuck) cardClass += ' at-task-stuck';
-          else if (isAnomaly) cardClass += ' at-task-anomaly';
-
+        {groups.map(([date, group]) => {
+          const isCollapsed = collapsedDates.has(date);
           return (
-            <div key={task.taskId} className={cardClass} onClick={() => onToggleExpand(task.taskId)}>
-              <div className="at-task-header">
-                <div className="at-task-title-row">
-                  <span className="at-task-summary">{task.summary}</span>
-                  <span className={`at-status-badge ${config.className}`}>
-                    {config.emoji} {config.label}
-                  </span>
-                </div>
-                <div className="at-task-meta">
-                  {detail?.projectName && detail.projectName !== '未分类' && (
-                    <span className="at-task-project">{detail.projectName}</span>
-                  )}
-                  <span className="at-task-duration">
-                    {detail && detail.durationMinutes > 0
-                      ? formatDuration(detail.durationMinutes)
-                      : '进行中'}
-                  </span>
-                  <span className="at-task-time">{formatStartTime(task.startTime)}</span>
-                </div>
-              </div>
-
-              {isExpanded && detail?.lastCheckpoint && (
-                <div className="at-task-detail">
-                  <div className="at-checkpoint">
-                    <div className="at-checkpoint-label">最后 Checkpoint</div>
-                    <div className="at-checkpoint-time">{detail.lastCheckpoint.timestamp}</div>
-                    <div className="at-checkpoint-desc">{detail.lastCheckpoint.description}</div>
-                    {detail.lastCheckpoint.nextAction && (
-                      <div className="at-checkpoint-next">
-                        <strong>Next:</strong> {detail.lastCheckpoint.nextAction}
-                      </div>
-                    )}
-                  </div>
+            <section key={date} className="at-task-day-group">
+              <button
+                type="button"
+                className="at-task-day-header"
+                onClick={() => toggleCollapse(date)}
+              >
+                <span className="at-task-day-toggle">{isCollapsed ? '▸' : '▾'}</span>
+                <span className="at-task-day-label">{humanDayLabel(date)}</span>
+                <span className="at-task-day-count">{group.length} 个任务</span>
+              </button>
+              {!isCollapsed && (
+                <div className="at-task-day-body">
+                  {group.map(renderCard)}
                 </div>
               )}
-
-              {isExpanded && (!detail?.lastCheckpoint) && (
-                <div className="at-task-detail">
-                  <div className="at-checkpoint">
-                    <div className="at-checkpoint-desc" style={{ color: '#aaa' }}>暂无 checkpoint 记录</div>
-                  </div>
-                </div>
-              )}
-            </div>
+            </section>
           );
         })}
       </div>
     </div>
   );
+}
+
+// 「今天 / 昨天 / 前天 / MM-DD」标签
+function humanDayLabel(date: string): string {
+  if (!date) return '未知';
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const t = new Date(date + 'T00:00:00');
+  const diff = Math.round((today.getTime() - t.getTime()) / 86400000);
+  if (diff === 0) return '今天';
+  if (diff === 1) return '昨天';
+  if (diff === 2) return '前天';
+  return date.slice(5); // MM-DD
 }
 
 // ===== 工具函数 =====
@@ -960,8 +1019,11 @@ function DailyDetail({ day }: { day: DailyTaskSummary }) {
       ))}
       <div className="at-daily-detail-footer">
         <span>当天合计 <strong>{formatDuration(day.totalMinutes)}</strong></span>
-        <span style={{ marginLeft: 16 }}>
-          完成 {day.completedCount} · 失败 {day.failedCount} · 进行中 {day.inProgressCount}
+        {/* REV-AT-05 fix: 完成/失败/进行中 用三色 chip，比纯文字+居左更好对比。 */}
+        <span style={{ marginLeft: 16, display: 'inline-flex', gap: 8 }}>
+          <span className="tag tag-success">完成 {day.completedCount}</span>
+          <span className="tag tag-danger">失败 {day.failedCount}</span>
+          <span className="tag tag-warning">进行中 {day.inProgressCount}</span>
         </span>
       </div>
     </div>

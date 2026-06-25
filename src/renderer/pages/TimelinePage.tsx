@@ -28,10 +28,28 @@ export function TimelinePage() {
 
   return (
     <div>
-      <div className="date-range-row">
-        <input type="date" className="date-input" value={startDate} onChange={e => setStartDate(e.target.value)} />
+      <h1 className="page-title">工作时间线</h1>
+      <p className="page-subtitle">回顾每一段工作，看看时间花在了哪里</p>
+
+      {/* REV-TL-01 fix: filter 切到非 today 时禁用 date-range，反之亦然，避免"改了没反应"。 */}
+      <div className={`date-range-row ${filter !== 'today' ? 'date-range-row-disabled' : ''}`} aria-disabled={filter !== 'today'}>
+        <input
+          type="date"
+          className="date-input"
+          value={startDate}
+          onChange={e => setStartDate(e.target.value)}
+          disabled={filter !== 'today'}
+          title={filter !== 'today' ? '切到「今天」 filter 才可改日期' : undefined}
+        />
         <span className="date-separator">至</span>
-        <input type="date" className="date-input" value={endDate} onChange={e => setEndDate(e.target.value)} />
+        <input
+          type="date"
+          className="date-input"
+          value={endDate}
+          onChange={e => setEndDate(e.target.value)}
+          disabled={filter !== 'today'}
+          title={filter !== 'today' ? '切到「今天」 filter 才可改日期' : undefined}
+        />
       </div>
 
       <div className="timeline-filters">

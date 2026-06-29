@@ -819,13 +819,35 @@ function buildNotchIdleHtml(
   --idle-r: ${idleRadius}px;
   --notch-cx: ${notchCenterX}px;
   --notch-h: ${notchHeight}px;
+  --notch-w: ${notchWidth}px;
   --alert-w: ${alertWidth}px;
   --alert-h: ${alertHeight}px;
+  /* iOS Dynamic Island spring 调性（capsule morph 专用） */
+  --ease-island: cubic-bezier(0.32, 0.72, 0, 1);
+  /* iOS dark system colors（去霓虹） */
+  --ios-label: #F5F5F7;
+  --ios-label-2: rgba(235,235,245,0.6);
+  --ios-label-3: rgba(235,235,245,0.35);
+  --ios-fill-quaternary: rgba(235,235,245,0.12);
+  /* Dynamic Island 任务态 dot 系统色（dark mode） */
+  --dot-success: rgba(245,245,247,0.92);     /* 暖白 */
+  --dot-running: #34C759;                     /* iOS systemGreen（dark）*/
+  --dot-failed:  #FF453A;                     /* iOS systemRed   （dark）*/
+  --dot-default: rgba(235,235,245,0.3);       /* 中性灰           */
 }
 html.theme-light {
   --brand-dim: rgba(52, 211, 153, 0.5);
   --brand-glow: rgba(52, 211, 153, 0.7);
   --text-dim: rgba(255, 255, 255, 0.6);
+  /* 亮色模式 drawer 系统色（去霓虹） */
+  --ios-label: rgba(0,0,0,0.86);
+  --ios-label-2: rgba(0,0,0,0.55);
+  --ios-label-3: rgba(0,0,0,0.35);
+  --ios-fill-quaternary: rgba(0,0,0,0.08);
+  --dot-success: rgba(0,0,0,0.72);
+  --dot-running: #28A745;     /* 亮底降饱和绿 */
+  --dot-failed:  #D93B30;     /* 亮底降饱和红 */
+  --dot-default: rgba(0,0,0,0.28);
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
@@ -1054,149 +1076,175 @@ html, body {
 .alert-level.level-3 { background: #F87171; }
 .alert-level.level-4 { background: #C084FC; }
 
-/* ===== TASK DRAWER (hover-on-notch agentTask listing) ===== */
-/* 抽屉容器：从 notch 下沿垂直方向下拉；pointer-events 永远关闭，避免抢占桌面点击；
-   仅靠 mousemove 命中 notch 物理区域来触发 open，鼠标离开 300ms 后收起 */
+/* ===== TASK DRAWER (hover-on-notch agentTask listing) =====
+   形态：从 notch 下沿同源 morph 而出的 capsule —— 初始宽度对齐 notch 物理宽度
+   (var(--notch-w))，展开过程中 width / scaleY / border-radius 联动渐入。
+   收起反向播放，时长更短，给"贴回 notch"的快感。
+   pointer-events 永远关闭；命中靠 mousemove + hit-test JS 控制。 */
 .task-drawer {
   position: absolute;
   top: var(--notch-h);
   left: var(--notch-cx);
-  transform: translateX(-50%) translateY(-8px);
-  width: 360px;
+  /* 起点：宽度=notch，scaleY=0（贴在 notch 下沿），顶圆角 0 保持无缝对接 */
+  transform: translateX(-50%) scaleY(0);
+  transform-origin: top center;
+  width: var(--notch-w);
   max-height: 60vh;
-  background: rgba(20, 20, 22, 0.78);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  /* 配色：纯黑 + 中等 blur + 低 saturate 避免偏蓝/紫 */
+  background: rgba(0, 0, 0, 0.92);
+  backdrop-filter: blur(20px) saturate(125%);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  border-radius: 0 0 22px 22px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 0;
   box-shadow:
-    0 12px 40px rgba(0, 0, 0, 0.45),
-    0 2px 8px rgba(0, 0, 0, 0.3);
+    0 14px 40px rgba(0, 0, 0, 0.55),
+    0 2px 10px rgba(0, 0, 0, 0.4);
   opacity: 0;
   pointer-events: none;
   overflow: hidden;
+  /* 收起：0.28s 快速 morph 回 notch 宽度 + scaleY(0)；opacity 略晚 */
   transition:
-    opacity 0.22s ease-out,
-    transform 0.32s var(--ease-spring);
-  will-change: opacity, transform;
+    width 0.28s var(--ease-island),
+    transform 0.28s var(--ease-island),
+    border-radius 0.28s var(--ease-island),
+    opacity 0.18s ease-out;
+  will-change: width, transform, border-radius, opacity;
   font-family: var(--font-system);
   z-index: 9;
 }
 html.theme-light .task-drawer {
-  background: rgba(255, 255, 255, 0.86);
-  border-color: rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(0, 0, 0, 0.06);
+  box-shadow:
+    0 14px 40px rgba(0, 0, 0, 0.18),
+    0 2px 10px rgba(0, 0, 0, 0.1);
 }
 .task-drawer.open {
+  /* 终点：宽度 morph 到 340px，scaleY(1)，底圆角放大到 26px（squircle 感）*/
+  width: 340px;
+  transform: translateX(-50%) scaleY(1);
+  border-radius: 0 0 26px 26px;
   opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  /* 展开：0.46s width/transform/border-radius 联动，opacity 稍快但延迟 0.04s 出 */
+  transition:
+    width 0.46s var(--ease-island),
+    transform 0.46s var(--ease-island),
+    border-radius 0.46s var(--ease-island),
+    opacity 0.22s ease-out 0.04s;
 }
 .task-drawer-header {
-  padding: 10px 14px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-dim);
+  padding: 14px 16px 8px;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--ios-label-3);
   text-transform: uppercase;
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
-html.theme-light .task-drawer-header { color: rgba(0,0,0,0.5); }
+html.theme-light .task-drawer-header { color: var(--ios-label-3); }
 .task-drawer-count {
+  font-family: var(--text-mono);
   font-size: 10px;
   font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 8px;
-  background: rgba(110, 231, 183, 0.18);
-  color: var(--ring-green);
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--ios-fill-quaternary);
+  color: var(--ios-label-2);
+  letter-spacing: 0.04em;
 }
 .task-drawer-list {
   list-style: none;
   margin: 0;
-  padding: 4px 6px 8px;
+  padding: 4px 8px 10px;
   overflow-y: auto;
-  max-height: calc(60vh - 36px);
+  max-height: calc(60vh - 40px);
 }
 .task-drawer-list::-webkit-scrollbar { width: 4px; }
 .task-drawer-list::-webkit-scrollbar-thumb {
-  background: rgba(255,255,255,0.12);
+  background: rgba(235,235,245,0.12);
   border-radius: 2px;
 }
+html.theme-light .task-drawer-list::-webkit-scrollbar-thumb {
+  background: rgba(0,0,0,0.12);
+}
+/* 任务行：dot + 优先级 mono 文字 + 概要堆叠 + 尾部状态 dot 极简排版 */
 .task-row {
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 8px;
+  grid-template-columns: 6px auto 1fr 6px;
+  column-gap: 8px;
   align-items: center;
-  padding: 8px 10px;
-  border-radius: 8px;
-  transition: background 0.15s ease;
+  padding: 9px 10px;
+  border-radius: 10px;
+  transition: background 0.18s ease;
 }
-.task-row + .task-row { margin-top: 2px; }
-.task-row:hover { background: rgba(255, 255, 255, 0.06); }
+.task-row + .task-row { margin-top: 1px; }
+.task-row:hover { background: rgba(255, 255, 255, 0.05); }
 html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
-.task-prio {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: rgba(255,255,255,0.08);
-  color: var(--text-dim);
-  min-width: 22px;
-  text-align: center;
-  letter-spacing: 0.02em;
+/* 5×5 状态 dot —— 替代原 .task-status pill */
+.task-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dot-default);
+  align-self: center;
+  flex-shrink: 0;
 }
-.task-prio.p-p0 { background: rgba(248, 113, 113, 0.22); color: #FCA5A5; }
-.task-prio.p-p1 { background: rgba(251, 191, 36, 0.22); color: #FCD34D; }
-.task-prio.p-p2 { background: rgba(110, 231, 183, 0.18); color: #6EE7B7; }
-.task-prio.p-p3 { background: rgba(148, 163, 184, 0.18); color: #CBD5E1; }
+.task-dot.s-success { background: var(--dot-success); }
+.task-dot.s-running {
+  background: var(--dot-running);
+  box-shadow: 0 0 4px rgba(52,199,89,0.45);
+  animation: taskDotPulse 1.6s ease-in-out infinite;
+}
+.task-dot.s-failed { background: var(--dot-failed); }
+@keyframes taskDotPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+/* 优先级：纤细 monospace 文字，无彩底，仅靠透明度阶梯区分等级 */
+.task-prio {
+  font-family: var(--text-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ios-label-2);
+  letter-spacing: 0.04em;
+  min-width: 22px;
+  text-align: left;
+  text-transform: uppercase;
+}
+.task-prio.p-p0 { color: var(--ios-label); font-weight: 600; }
+.task-prio.p-p1 { color: var(--ios-label); }
+.task-prio.p-p2 { color: var(--ios-label-2); }
+.task-prio.p-p3 { color: var(--ios-label-3); }
 .task-body { min-width: 0; }
 .task-summary {
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-primary);
-  line-height: 1.32;
+  color: var(--ios-label);
+  line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-html.theme-light .task-summary { color: rgba(0,0,0,0.86); }
 .task-id {
   font-family: var(--text-mono);
   font-size: 9.5px;
-  color: var(--text-dim);
+  color: var(--ios-label-3);
   margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.task-status {
-  font-size: 10px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: rgba(255,255,255,0.06);
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-.task-status.s-running {
-  background: rgba(110, 231, 183, 0.18);
-  color: var(--ring-green);
-}
-.task-status.s-success {
-  background: rgba(110, 231, 183, 0.10);
-  color: rgba(110, 231, 183, 0.75);
-}
-.task-status.s-failed {
-  background: rgba(248, 113, 113, 0.18);
-  color: #FCA5A5;
-}
 .task-drawer-empty {
-  padding: 24px 16px;
+  padding: 28px 16px;
   text-align: center;
   font-size: 12px;
-  color: var(--text-dim);
+  color: var(--ios-label-3);
+  letter-spacing: 0.02em;
 }
 
 /* ===== STATE VISIBILITY SWITCHING ===== */
@@ -1427,6 +1475,8 @@ html.theme-light .task-summary { color: rgba(0,0,0,0.86); }
   }
 
   // 渲染任务列表（由主进程通过 executeJavaScript 调 setAgentTaskList(rows) 推送）
+  // 新极简排版：[lead status dot] + [P-N mono] + [summary+id stack] + [trail status dot]
+  // 配色与 pill 块一律删除，靠透明度阶梯与 5px 圆形 dot 表达层级。
   window.setAgentTaskList = function(rows) {
     rows = Array.isArray(rows) ? rows : [];
     drawerCount.textContent = String(rows.length);
@@ -1440,13 +1490,15 @@ html.theme-light .task-summary { color: rgba(0,0,0,0.86); }
       var r = rows[i] || {};
       var prio = r.priority || '';
       var stat = r.status || '';
+      var sc = statusClass(stat);
       html += '<li class="task-row">'
-            +   '<span class="task-prio ' + prioClass(prio) + '">' + escapeHtml(prio || '–') + '</span>'
+            +   '<span class="task-dot ' + sc + '" aria-hidden="true"></span>'
+            +   '<span class="task-prio ' + prioClass(prio) + '">' + escapeHtml(prio || '—') + '</span>'
             +   '<div class="task-body">'
             +     '<div class="task-summary">' + escapeHtml(r.summary || r.taskId || '') + '</div>'
             +     '<div class="task-id">' + escapeHtml(r.taskId || '') + '</div>'
             +   '</div>'
-            +   '<span class="task-status ' + statusClass(stat) + '">' + escapeHtml(stat || '–') + '</span>'
+            +   '<span class="task-dot ' + sc + '" aria-hidden="true"></span>'
             + '</li>';
     }
     drawerList.innerHTML = html;

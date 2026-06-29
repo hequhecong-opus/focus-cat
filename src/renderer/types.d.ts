@@ -1,4 +1,4 @@
-import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, TimelineDistribution, DailyTaskAnalysis, NotificationRecord } from '../shared/types';
+import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, TimelineDistribution, DailyTaskAnalysis, NotificationRecord, ThemePreference } from '../shared/types';
 
 interface FocusSessionState {
   status: 'idle' | 'active' | 'paused' | 'break' | 'completed';
@@ -38,6 +38,9 @@ interface FocusCatApi {
   // 主题：跟随系统深色/亮色
   getTheme: () => Promise<boolean>;
   onThemeChange: (callback: (isDark: boolean) => void) => () => void;
+  // 三档主题偏好（'light' | 'dark' | 'auto'）
+  getThemePreference: () => Promise<ThemePreference>;
+  setThemePreference: (preference: ThemePreference) => Promise<{ ok: boolean; preference?: ThemePreference; isDark?: boolean; error?: string }>;
   onSessionTick?: (callback: (state: FocusSessionState) => void) => (() => void) | undefined;
   // 灵宠等级
   getPetLevel?: () => Promise<{ level: number; spec: any }>;

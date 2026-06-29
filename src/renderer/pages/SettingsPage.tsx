@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import type { ThemePreference } from '../../shared/types';
 
 interface SettingsPageProps {
   onBack: () => void;
@@ -13,6 +14,8 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [message, setMessage] = useState('');
   const [advisorEnabled, setAdvisorEnabled] = useState(true);
   const [petLevel, setPetLevel] = useState<1 | 2 | 3 | 4>(2);
+  // 三档主题偏好：'light' / 'dark' / 'auto'。默认 'auto' 与主进程一致。
+  const [themePref, setThemePref] = useState<ThemePreference>('auto');
   const [petList, setPetList] = useState<Array<{
     level: 1 | 2 | 3 | 4;
     name: string;
@@ -27,8 +30,37 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     let mounted = true;
     loadSettings(mounted);
     loadPetSettings(mounted);
+    loadThemePreference(mounted);
     return () => { mounted = false; };
   }, []);
+
+  const loadThemePreference = async (mounted = true) => {
+    try {
+      const pref = await window.focusCatApi.getThemePreference();
+      if (mounted && (pref === 'light' || pref === 'dark' || pref === 'auto')) {
+        setThemePref(pref);
+      }
+    } catch (e) {
+      console.error('[Settings] getThemePreference failed:', e);
+    }
+  };
+
+  const handleSwitchTheme = async (pref: ThemePreference) => {
+    // 乐观更新：先切 UI 再走 IPC；失败回滚 + 提示。
+    const prev = themePref;
+    setThemePref(pref);
+    try {
+      const res = await window.focusCatApi.setThemePreference(pref);
+      if (!res?.ok) {
+        console.warn('[Settings] setThemePreference returned !ok:', res);
+        setThemePref(prev);
+      }
+      // 主题应用走主进程 → nativeTheme → onThemeChange，无需 renderer 手动调 applyTheme。
+    } catch (e) {
+      console.error('[Settings] setThemePreference failed:', e);
+      setThemePref(prev);
+    }
+  };
 
   const loadPetSettings = async (mounted = true) => {
     try {
@@ -203,6 +235,45 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             <input type="checkbox" checked={advisorEnabled} onChange={handleToggleAdvisor} />
             <span className="toggle-slider" />
           </label>
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <h3><span className="section-emoji">🎨</span>外观</h3>
+        <div className="setting-item">
+          <div>
+            <div className="setting-label">主题</div>
+            <div className="setting-desc">
+              亮色 / 暗色 强制覆盖系统外观；自动档跟随系统外观切换。
+            </div>
+          </div>
+        </div>
+        <div
+          className="btn-group-inline"
+          role="radiogroup"
+          aria-label="主题切换"
+          style={{ gap: 8, marginTop: 8 }}
+        >
+          {([
+            { key: 'light', label: '亮色', emoji: '☀️' },
+            { key: 'dark', label: '暗色', emoji: '🌙' },
+            { key: 'auto', label: '自动', emoji: '🖥' },
+          ] as Array<{ key: ThemePreference; label: string; emoji: string }>).map((opt) => {
+            const active = themePref === opt.key;
+            return (
+              <button
+                key={opt.key}
+                role="radio"
+                aria-checked={active}
+                aria-pressed={active}
+                className={`btn-small btn-theme ${active ? 'btn-theme-active' : ''}`}
+                onClick={() => handleSwitchTheme(opt.key)}
+              >
+                <span style={{ marginRight: 6 }}>{opt.emoji}</span>
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 

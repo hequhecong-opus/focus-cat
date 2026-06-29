@@ -68,6 +68,14 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   },
   getTheme: () => ipcRenderer.invoke('theme:get'),
 
+  // ===== 三档主题偏好（'light' | 'dark' | 'auto'）=====
+  // 与 getTheme/onThemeChange 共存，互不替代：
+  //  - getTheme/onThemeChange：返回布尔 isDark，用于 applyTheme(data-theme)
+  //  - getThemePreference/setThemePreference：读写三档枚举（持久化到 userData）
+  getThemePreference: () => ipcRenderer.invoke('theme:getPreference'),
+  setThemePreference: (preference: 'light' | 'dark' | 'auto') =>
+    ipcRenderer.invoke('theme:setPreference', { preference }),
+
   // Focus Session tick 监听
   onSessionTick: (callback: (state: any) => void) => {
     const handler = (_event: any, state: any) => callback(state);

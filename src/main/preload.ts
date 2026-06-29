@@ -46,6 +46,9 @@ contextBridge.exposeInMainWorld('focusCatApi', {
   // AgentTask 天级别分析（每日产能饱和度）
   getAgentTaskDailyAnalysis: (days?: number) => ipcRenderer.invoke('agent-task:daily-analysis', days),
 
+  // AgentTask 今日抽屉（notch hover + AgentTask 页可共用）：channel = 'agentTask:listToday'
+  listTodayAgentTasks: () => ipcRenderer.invoke('agentTask:listToday'),
+
   // 晨间规划
   getYesterdaySuggestions: () => ipcRenderer.invoke('day-planning:yesterday-suggestions'),
   saveDayGoals: (goals: string[]) => ipcRenderer.invoke('day-planning:save-goals', goals),

@@ -1,4 +1,4 @@
-import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, TimelineDistribution, DailyTaskAnalysis, NotificationRecord, ThemePreference } from '../shared/types';
+import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, TimelineDistribution, DailyTaskAnalysis, NotificationRecord, ThemePreference, AgentTaskTodayRow } from '../shared/types';
 
 interface FocusSessionState {
   status: 'idle' | 'active' | 'paused' | 'break' | 'completed';
@@ -30,6 +30,13 @@ interface FocusCatApi {
   getAgentTaskSummary: () => Promise<AgentTaskSummary>;
   getAgentTaskAnalysis: () => Promise<AgentTaskAnalysis>;
   getAgentTaskDailyAnalysis: (days?: number) => Promise<DailyTaskAnalysis>;
+  /**
+   * AgentTask 今日抽屉数据源（notch hover 抽屉用，AgentTask 页也可共用）。
+   * IPC channel: `agentTask:listToday`
+   * 解析 ~/agentTask/INDEX.md，过滤"开始时间"前缀 == 本机今日 YYYY-MM-DD。
+   * 文件缺失/格式破损时返回 []。
+   */
+  listTodayAgentTasks: () => Promise<AgentTaskTodayRow[]>;
   getYesterdaySuggestions: () => Promise<Array<{ action: string; reason: string; expectedEffect: string; verificationCondition?: string }>>;
   saveDayGoals: (goals: string[]) => Promise<boolean>;
   invoke: (channel: string, ...args: any[]) => Promise<any>;

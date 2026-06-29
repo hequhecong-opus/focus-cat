@@ -5,6 +5,7 @@ import { generateWeeklyReport, generateMonthlyReport } from './report-scheduler'
 import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 import { FocusSession } from './focus-session';
+import { listTodayAgentTasks } from './agent-task-index';
 
 // FocusSession 单例句柄（registerIpcHandlers 内创建），供 before-quit 调 dispose 清理 timer/listener
 let focusSessionInstance: FocusSession | null = null;
@@ -227,6 +228,13 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
 
   ipcMain.handle('report:monthly', async (_event, year?: number, month?: number) => {
     return generateMonthlyReport(year, month);
+  });
+
+  // ===== AgentTask 今日抽屉数据源 =====
+  // 给 notch 抽屉 + AgentTask 页面共用：读 ~/agentTask/INDEX.md，过滤"开始时间"前缀 == 本地今日。
+  // 文件缺失/格式破损 → 返回 [] + console.warn（不抛），UI 走空态。
+  ipcMain.handle('agentTask:listToday', async () => {
+    return listTodayAgentTasks();
   });
 }
 

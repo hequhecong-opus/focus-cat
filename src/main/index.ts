@@ -16,6 +16,7 @@ import { classifyCatAlert, NotificationCategory } from '../shared/notification-s
 import { loadSpiritPetScripts, loadGLTFLoaderBundle, loadSpiritModelData, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
 import { loadThemePreference, saveThemePreference, isValidPreference } from './theme-store';
 import type { ThemePreference } from '../shared/types';
+import { listTodayAgentTasks } from './agent-task-index';
 
 // 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
 process.stdout.on('error', (err: NodeJS.ErrnoException) => {
@@ -32,6 +33,7 @@ let mainWindow: BrowserWindow | null = null;
 let notchWindow: BrowserWindow | null = null;
 let notchExpandTimer: ReturnType<typeof setTimeout> | null = null;
 let notchAlertQueue: CatAlert[] = [];
+let agentTasksRefreshTimer: ReturnType<typeof setInterval> | null = null;
 let collector: Collector | null = null;
 let reportScheduler: ReportScheduler | null = null;
 let currentPage: string = 'dashboard';
@@ -657,6 +659,30 @@ function getNotchDimensions(): { x: number; y: number; width: number; height: nu
   return { x, y: 0, width: notchWidth, height: notchHeight, hasNotch };
 }
 
+/** 推送今日 agentTask 列表到 notch 抽屉（main → notch via executeJavaScript）。
+ *  NotchWindow 无 preload，复用既有"主进程注入 JS"模式（与 setTheme/showAlert 一致）。
+ *  INDEX.md 缺失/解析失败时 listTodayAgentTasks 已兜底返回 []，UI 走空态。 */
+function pushAgentTasksToNotch(): void {
+  if (!notchWindow || notchWindow.isDestroyed()) return;
+  try {
+    const rows = listTodayAgentTasks();
+    notchWindow.webContents.executeJavaScript(
+      `window.setAgentTaskList && window.setAgentTaskList(${JSON.stringify(rows)})`
+    ).catch(() => {});
+  } catch (err) {
+    console.warn('[NotchWindow] pushAgentTasksToNotch failed:', err);
+  }
+}
+
+/** 启动 agentTask 抽屉数据刷新定时器（60s 一次）— 单例，重复调用不会重叠。 */
+function startAgentTasksRefreshTimer(): void {
+  if (agentTasksRefreshTimer) return;
+  agentTasksRefreshTimer = setInterval(() => {
+    if (isQuitting) return;
+    pushAgentTasksToNotch();
+  }, 60 * 1000);
+}
+
 /** 创建 notch 常驻窗口（app 启动时调用，singleton）— 全屏覆盖以承载桌面灵宠 */
 function createNotchWindow(): void {
   if (notchWindow && !notchWindow.isDestroyed()) {
@@ -720,6 +746,10 @@ function createNotchWindow(): void {
     notchWindow?.webContents.executeJavaScript(
       `window.setTheme && window.setTheme(${isDark})`
     ).catch(() => {});
+
+    // 推送今日 agentTask 列表到 notch 抽屉（首次注入 + 启动定时刷新）
+    pushAgentTasksToNotch();
+    startAgentTasksRefreshTimer();
 
     // 延迟注入 Three.js + GSAP + GLTFLoader（不阻塞首屏渲染，灵宠变身触发前完成即可）
     const { threeScript, gsapScript } = loadSpiritPetScripts();
@@ -1024,6 +1054,151 @@ html, body {
 .alert-level.level-3 { background: #F87171; }
 .alert-level.level-4 { background: #C084FC; }
 
+/* ===== TASK DRAWER (hover-on-notch agentTask listing) ===== */
+/* 抽屉容器：从 notch 下沿垂直方向下拉；pointer-events 永远关闭，避免抢占桌面点击；
+   仅靠 mousemove 命中 notch 物理区域来触发 open，鼠标离开 300ms 后收起 */
+.task-drawer {
+  position: absolute;
+  top: var(--notch-h);
+  left: var(--notch-cx);
+  transform: translateX(-50%) translateY(-8px);
+  width: 360px;
+  max-height: 60vh;
+  background: rgba(20, 20, 22, 0.78);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 12px 40px rgba(0, 0, 0, 0.45),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition:
+    opacity 0.22s ease-out,
+    transform 0.32s var(--ease-spring);
+  will-change: opacity, transform;
+  font-family: var(--font-system);
+  z-index: 9;
+}
+html.theme-light .task-drawer {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(0, 0, 0, 0.08);
+}
+.task-drawer.open {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.task-drawer-header {
+  padding: 10px 14px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+html.theme-light .task-drawer-header { color: rgba(0,0,0,0.5); }
+.task-drawer-count {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgba(110, 231, 183, 0.18);
+  color: var(--ring-green);
+}
+.task-drawer-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 6px 8px;
+  overflow-y: auto;
+  max-height: calc(60vh - 36px);
+}
+.task-drawer-list::-webkit-scrollbar { width: 4px; }
+.task-drawer-list::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.12);
+  border-radius: 2px;
+}
+.task-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  transition: background 0.15s ease;
+}
+.task-row + .task-row { margin-top: 2px; }
+.task-row:hover { background: rgba(255, 255, 255, 0.06); }
+html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
+.task-prio {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255,255,255,0.08);
+  color: var(--text-dim);
+  min-width: 22px;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+.task-prio.p-p0 { background: rgba(248, 113, 113, 0.22); color: #FCA5A5; }
+.task-prio.p-p1 { background: rgba(251, 191, 36, 0.22); color: #FCD34D; }
+.task-prio.p-p2 { background: rgba(110, 231, 183, 0.18); color: #6EE7B7; }
+.task-prio.p-p3 { background: rgba(148, 163, 184, 0.18); color: #CBD5E1; }
+.task-body { min-width: 0; }
+.task-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.32;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+html.theme-light .task-summary { color: rgba(0,0,0,0.86); }
+.task-id {
+  font-family: var(--text-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-status {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(255,255,255,0.06);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.task-status.s-running {
+  background: rgba(110, 231, 183, 0.18);
+  color: var(--ring-green);
+}
+.task-status.s-success {
+  background: rgba(110, 231, 183, 0.10);
+  color: rgba(110, 231, 183, 0.75);
+}
+.task-status.s-failed {
+  background: rgba(248, 113, 113, 0.18);
+  color: #FCA5A5;
+}
+.task-drawer-empty {
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
 /* ===== STATE VISIBILITY SWITCHING ===== */
 .island[data-state="idle"] .layer-idle { opacity: 1; pointer-events: auto; }
 .island[data-state="idle"] .layer-focus { opacity: 0; pointer-events: none; }
@@ -1101,6 +1276,18 @@ html, body {
     <div class="alert-level" id="alertLevel"></div>
   </div>
 
+</div>
+
+<!-- AgentTask 抽屉：hover notch 时下拉，展示今日 agentTask 行；
+     与灵动岛同层但不抢占点击（pointer-events: none + mousemove hit-test 由 JS 控制） -->
+<div class="task-drawer" id="taskDrawer" data-open="0">
+  <div class="task-drawer-header">
+    <span>Today's agent tasks</span>
+    <span class="task-drawer-count" id="taskDrawerCount">0</span>
+  </div>
+  <ul class="task-drawer-list" id="taskDrawerList">
+    <div class="task-drawer-empty" id="taskDrawerEmpty">今日暂无 agent 任务</div>
+  </ul>
 </div>
 
 <script>
@@ -1195,6 +1382,115 @@ html, body {
       document.documentElement.classList.add('theme-light');
     }
   };
+
+  // ============================================================
+  // AgentTask 抽屉：hover notch 物理区域时下拉，鼠标离开 300ms 后收起
+  // ============================================================
+  // 注：NotchWindow 全屏透明 + setIgnoreMouseEvents(true,{forward:true})，
+  //     mousemove 事件 forward 到 renderer，但点击会穿透到桌面 — 所以抽屉只看不动手
+  var NOTCH_X = ${notchX};
+  var NOTCH_W = ${notchWidth};
+  var NOTCH_H = ${notchHeight};
+  // 抽屉宽度（与 CSS 一致）+ 居中偏移，构造扩展 hit-test 矩形
+  var DRAWER_HALF_W = 180;
+  // 抽屉打开时，hover 命中盒扩展到抽屉外接矩形（保持张开）
+  var DRAWER_MAX_H = Math.round(window.innerHeight * 0.6);
+
+  var drawer = document.getElementById('taskDrawer');
+  var drawerList = document.getElementById('taskDrawerList');
+  var drawerEmpty = document.getElementById('taskDrawerEmpty');
+  var drawerCount = document.getElementById('taskDrawerCount');
+  var drawerOpen = false;
+  var drawerCloseTimer = null;
+  var DRAWER_CLOSE_DELAY = 300;
+
+  function statusClass(status) {
+    if (!status) return '';
+    if (status.indexOf('运作中') >= 0 || status.indexOf('运行中') >= 0) return 's-running';
+    if (status.indexOf('成功') >= 0) return 's-success';
+    if (status.indexOf('失败') >= 0 || status.indexOf('FAIL') >= 0) return 's-failed';
+    return '';
+  }
+  function prioClass(p) {
+    if (!p) return '';
+    var u = p.toUpperCase();
+    if (u.indexOf('P0') >= 0) return 'p-p0';
+    if (u.indexOf('P1') >= 0) return 'p-p1';
+    if (u.indexOf('P2') >= 0) return 'p-p2';
+    if (u.indexOf('P3') >= 0) return 'p-p3';
+    return '';
+  }
+  function escapeHtml(s) {
+    return String(s || '').replace(/[&<>"]/g, function(c) {
+      return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;';
+    });
+  }
+
+  // 渲染任务列表（由主进程通过 executeJavaScript 调 setAgentTaskList(rows) 推送）
+  window.setAgentTaskList = function(rows) {
+    rows = Array.isArray(rows) ? rows : [];
+    drawerCount.textContent = String(rows.length);
+    if (rows.length === 0) {
+      drawerList.innerHTML = '';
+      drawerList.appendChild(drawerEmpty);
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i] || {};
+      var prio = r.priority || '';
+      var stat = r.status || '';
+      html += '<li class="task-row">'
+            +   '<span class="task-prio ' + prioClass(prio) + '">' + escapeHtml(prio || '–') + '</span>'
+            +   '<div class="task-body">'
+            +     '<div class="task-summary">' + escapeHtml(r.summary || r.taskId || '') + '</div>'
+            +     '<div class="task-id">' + escapeHtml(r.taskId || '') + '</div>'
+            +   '</div>'
+            +   '<span class="task-status ' + statusClass(stat) + '">' + escapeHtml(stat || '–') + '</span>'
+            + '</li>';
+    }
+    drawerList.innerHTML = html;
+  };
+
+  function openDrawer() {
+    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null; }
+    if (drawerOpen) return;
+    drawerOpen = true;
+    drawer.classList.add('open');
+    drawer.setAttribute('data-open', '1');
+  }
+  function scheduleClose() {
+    if (drawerCloseTimer) return; // 已在等待
+    drawerCloseTimer = setTimeout(function() {
+      drawerCloseTimer = null;
+      drawerOpen = false;
+      drawer.classList.remove('open');
+      drawer.setAttribute('data-open', '0');
+    }, DRAWER_CLOSE_DELAY);
+  }
+
+  function isInsideNotch(x, y) {
+    // notch 物理区域：menubar 凹槽矩形
+    return x >= NOTCH_X && x <= NOTCH_X + NOTCH_W && y >= 0 && y <= NOTCH_H;
+  }
+  function isInsideDrawer(x, y) {
+    if (!drawerOpen) return false;
+    // 抽屉位置：top=NOTCH_H，左右居中（CSS translateX(-50%)），宽 360px
+    var rect = drawer.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  }
+
+  document.addEventListener('mousemove', function(e) {
+    var x = e.clientX, y = e.clientY;
+    if (isInsideNotch(x, y) || isInsideDrawer(x, y)) {
+      openDrawer();
+    } else if (drawerOpen) {
+      scheduleClose();
+    }
+  }, { passive: true });
+
+  // 启动时空态占位（数据由主进程推送）
+  window.setAgentTaskList([]);
 })();
 </script>
 </body>
@@ -1312,6 +1608,8 @@ function setPetLevel(newLevel: PetLevel): void {
     notchWindow.destroy();
     notchWindow = null;
   }
+  // 重建前停掉 agentTask 抽屉刷新（新 notchWindow did-finish-load 会重新 startAgentTasksRefreshTimer）
+  if (agentTasksRefreshTimer) { clearInterval(agentTasksRefreshTimer); agentTasksRefreshTimer = null; }
 
   // 200ms 延迟后重建（让 OS 完成销毁，避免同帧 destroy+create 白闪）
   setPetLevelRecreateTimer = setTimeout(() => {
@@ -1389,6 +1687,7 @@ app.on('before-quit', () => {
   // 清理所有未完成定时器
   if (notchExpandTimer) { clearTimeout(notchExpandTimer); notchExpandTimer = null; }
   if (setPetLevelRecreateTimer) { clearTimeout(setPetLevelRecreateTimer); setPetLevelRecreateTimer = null; }
+  if (agentTasksRefreshTimer) { clearInterval(agentTasksRefreshTimer); agentTasksRefreshTimer = null; }
   notchAlertQueue.length = 0;
   // 关闭 Friday 反向通知 HTTP server，避免 quit 后通知回调重开 DB
   try { fridayNotifyServer?.close(); } catch (e) { console.error('[before-quit] fridayNotifyServer close failed:', e); }

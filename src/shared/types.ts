@@ -723,3 +723,16 @@ export interface MonthlyReport {
   /** 包含的周数 */
   weekCount: number;
 }
+
+// ============================================================
+// AgentTask 今日抽屉行（notch hover 抽屉 IPC `agentTask:listToday` 返回）
+// 仅暴露 4 个核心字段，完整 10 列见 agent-task-monitor.AgentTaskEntry
+// ============================================================
+export interface AgentTaskTodayRow {
+  taskId: string;
+  summary: string;
+  status: string;
+  priority: string;
+  /** 形如 `[name](./xxx.md)` 整段，供 UI 自行解析或外链使用 */
+  taskFileLink: string;
+}

@@ -14,6 +14,8 @@ import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } fro
 import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
 import { classifyCatAlert, NotificationCategory } from '../shared/notification-spec';
 import { loadSpiritPetScripts, loadGLTFLoaderBundle, loadSpiritModelData, buildSpiritPetInlineJS, getSpiritPetDuration } from './spirit-pet-system';
+import { loadThemePreference, saveThemePreference, isValidPreference } from './theme-store';
+import type { ThemePreference } from '../shared/types';
 
 // 忽略 stdout/stderr 管道断开错误（Swift Helper 退出时触发）
 process.stdout.on('error', (err: NodeJS.ErrnoException) => {
@@ -82,6 +84,13 @@ const CAT_ICONS: Record<FlowState, string> = {
 app.whenReady().then(async () => {
   // 初始化数据库
   getDatabase();
+
+  // 在创建任何 BrowserWindow 之前，先把持久化的主题偏好应用到 nativeTheme，
+  // 这样 createMainWindow 里的 backgroundColor / nativeTheme.shouldUseDarkColors 就是终态，
+  // 避免"先亮后暗"的首屏闪烁。
+  const savedThemePref = loadThemePreference();
+  applyThemePreferenceToNativeTheme(savedThemePref);
+  console.log(`[Theme] loaded preference: ${savedThemePref} → nativeTheme.themeSource=${nativeTheme.themeSource}, isDark=${nativeTheme.shouldUseDarkColors}`);
 
   // 读取持久化的灵宠等级（首次启动 = DEFAULT_PET_LEVEL = 2 cat 向后兼容）
   currentPetLevel = loadPetLevel();
@@ -304,6 +313,26 @@ app.whenReady().then(async () => {
 // 主题跟随系统外观
 // ============================================
 
+/**
+ * 将三档偏好映射到 Electron 的 nativeTheme.themeSource。
+ * - 'auto'  → 'system'（让 Electron 跟随系统外观，命中 nativeTheme.updated）
+ * - 'light' → 'light'
+ * - 'dark'  → 'dark'
+ *
+ * 设置后 nativeTheme.shouldUseDarkColors 立刻刷新，且会触发 'updated' 事件，
+ * setupThemeFollowing 注册的 listener 将自动广播给所有窗口，渲染端零改动。
+ */
+function applyThemePreferenceToNativeTheme(pref: ThemePreference): void {
+  if (pref === 'auto') {
+    nativeTheme.themeSource = 'system';
+  } else if (pref === 'light' || pref === 'dark') {
+    nativeTheme.themeSource = pref;
+  } else {
+    // 防御：非法值回落 system
+    nativeTheme.themeSource = 'system';
+  }
+}
+
 function setupThemeFollowing(): void {
   // 广播主题到所有窗口
   function broadcastTheme(): void {
@@ -335,6 +364,39 @@ function setupThemeFollowing(): void {
   // IPC: renderer 查询当前主题
   ipcMain.handle('theme:get', () => {
     return nativeTheme.shouldUseDarkColors;
+  });
+
+  // ===== 三档主题偏好 IPC（'light' | 'dark' | 'auto'）=====
+  // 读：返回当前持久化偏好（注意：与 theme:get 不同，后者返回 isDark 布尔）
+  ipcMain.handle('theme:getPreference', () => {
+    return loadThemePreference();
+  });
+
+  // 写：持久化新偏好 + 应用到 nativeTheme.themeSource
+  // 应用后 Electron 触发 nativeTheme.on('updated') → broadcastTheme 推 isDark 到 renderer，
+  // 无需主进程主动 broadcast 一遍（避免双推）。
+  ipcMain.handle('theme:setPreference', (_e, payload?: { preference?: unknown }) => {
+    const pref = payload?.preference;
+    if (!isValidPreference(pref)) {
+      return { ok: false, error: 'invalid preference: ' + String(pref) };
+    }
+    saveThemePreference(pref);
+    applyThemePreferenceToNativeTheme(pref);
+    // 立刻广播一次，避免：当切换前后 isDark 布尔未变（例如 auto→light，但系统本来就是亮色），
+    // nativeTheme 不发 'updated' 事件，导致 UI 看上去无反应。
+    // 但其实 themeSource 已切换 ⇒ data-theme 不需要变，整套链路本就一致。
+    // 这里仍主动 send 一次让 renderer 端拿到最新 isDark，触发任何依赖该值的副作用（如 backgroundColor）。
+    const isDark = nativeTheme.shouldUseDarkColors;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('theme:changed', isDark);
+      mainWindow.setBackgroundColor(isDark ? '#0D0D0F' : '#FFFFFF');
+    }
+    if (notchWindow && !notchWindow.isDestroyed()) {
+      notchWindow.webContents.executeJavaScript(
+        `window.setTheme && window.setTheme(${isDark})`
+      ).catch(() => {});
+    }
+    return { ok: true, preference: pref, isDark };
   });
 }
 

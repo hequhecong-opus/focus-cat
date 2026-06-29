@@ -501,6 +501,20 @@ export interface NotificationRecord {
   display_count: number;
 }
 
+/**
+ * 主题偏好：三档
+ * - 'auto'：跟随系统外观（默认）
+ * - 'light' / 'dark'：手动覆盖
+ * 统一通过 Electron 主进程 `nativeTheme.themeSource` 写入，渲染端收到的依旧是布尔 isDark。
+ */
+export type ThemePreference = 'light' | 'dark' | 'auto';
+
+/** 主题偏好持久化文件内容（写入 userData/theme-preference.json） */
+export interface ThemePreferenceFile {
+  preference: ThemePreference;
+  savedAt: number;
+}
+
 /** 应用设置 */
 export interface AppSettings {
   apiKey: string;

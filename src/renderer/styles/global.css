@@ -1654,6 +1654,25 @@ ul.about-privacy li {
   background: color-mix(in srgb, var(--pet-accent) 10%, transparent);
 }
 
+/* 三档主题切换按钮（亮 / 暗 / 自动）— 复用 .btn-small 基础态，加 active 高亮 */
+.btn-theme {
+  min-width: 80px;
+  padding: 8px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-color: var(--fc-border-default);
+}
+.btn-theme-active {
+  border-color: var(--fc-brand-primary);
+  color: var(--fc-brand-primary);
+  background: var(--fc-brand-primary-glow);
+}
+.btn-theme:focus-visible {
+  outline: 2px solid var(--fc-brand-primary);
+  outline-offset: 2px;
+}
+
 /* ─── 32. Setup Onboarding ─── */
 .setup-page {
   max-width: 480px;

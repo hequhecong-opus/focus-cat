@@ -82,7 +82,11 @@ export function listTodayAgentTasks(
 ): AgentTaskTodayRow[] {
   try {
     const content = fs.readFileSync(indexPath, 'utf-8');
-    return parseTodayFromContent(content, today);
+    const rows = parseTodayFromContent(content, today);
+    // 按 taskId 字符串字典序 desc 排序：taskId 前缀 `YYYYMMDD_HHMMSS` 为 0 padding 定长字段，
+    // 字符串 desc 等价于时间 desc，最新任务排在最前面。空数组/单元素天然 no-op。
+    rows.sort((a, b) => b.taskId.localeCompare(a.taskId));
+    return rows;
   } catch (err) {
     console.warn('[AgentTaskIndex] read/parse failed:', err);
     return [];

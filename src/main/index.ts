@@ -1147,6 +1147,11 @@ html, body {
   background: var(--ios-fill-quaternary);
   color: var(--ios-label-2);
   letter-spacing: 0.04em;
+  /* 内容由 "13" 扩展到 "13 项 · 8h32m"，给宽度留余地但仍受 .tasks-header 右边界约束 */
+  white-space: nowrap;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tasks-list {
   list-style: none;
@@ -1235,6 +1240,67 @@ html.theme-light .task-row:hover { background: rgba(255,255,255,0.06); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* ===== T14 灵动岛任务状态高亮 =====
+   - .task-summary-row：summary 与运行中 chip 同一行（chip 仅运行中渲染）
+   - .task-id-row：taskId 与已完成时长同一行（duration 仅已完成渲染）
+   - .task-running-chip：绿色 pulse chip，标识"运行中"+ 实时时长
+   - .task-duration：mono label-2 数字，与 taskId 同行右对齐显示总时长 */
+.task-summary-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.task-summary-row .task-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.task-id-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+}
+.task-id-row .task-id {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-top: 0;
+}
+.task-running-chip {
+  flex: 0 0 auto;
+  font-family: var(--text-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(52, 199, 89, 0.18);
+  color: var(--dot-running, #34C759);
+  border: 1px solid rgba(52, 199, 89, 0.35);
+  white-space: nowrap;
+  animation: runningChipPulse 1.6s ease-in-out infinite;
+}
+/* light 主题下 .island 仍为黑底，复用同色即可；这里保留作用域 hook，必要时调饱和度 */
+html.theme-light .task-running-chip {
+  background: rgba(52, 199, 89, 0.22);
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.45);
+}
+.task-duration {
+  flex: 0 0 auto;
+  font-family: var(--text-mono);
+  font-size: 9.5px;
+  color: var(--ios-label-2);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+@keyframes runningChipPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
 }
 /* 空态：rows.length===0 时显示在 layer-tasks 内（替代 tasksListBody），居中双行 */
 .tasks-empty {
@@ -1493,12 +1559,43 @@ html.theme-light .task-row:hover { background: rgba(255,255,255,0.06); }
       return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;';
     });
   }
+  // T14 紧凑时长格式（与 AgentTaskPage.formatDuration 风格对齐，但更短，省"分钟/小时"汉字）：
+  //  - <1min  → "0m"
+  //  - <60min → "Nm"（如 "45m"）
+  //  - >=60min → "HhMm" 或 "Hh"（整点时省 Mm，如 "1h" / "1h23m" / "8h32m"）
+  function formatDurShort(min) {
+    var m = Math.floor(Number(min) || 0);
+    if (m <= 0) return '0m';
+    if (m < 60) return m + 'm';
+    var h = Math.floor(m / 60);
+    var rem = m - h * 60;
+    return rem > 0 ? (h + 'h' + rem + 'm') : (h + 'h');
+  }
 
   // 渲染任务列表（由主进程通过 executeJavaScript 调 setAgentTaskList(rows) 推送）
   // 目标容器：layer-tasks 内部 #tasksListBody（替代旧 #taskDrawerList）
+  //
+  // T14 灵动岛任务状态高亮：
+  //  - 运行中行：summary 行右侧加绿色 pulse chip「● 运行中 1h23m」
+  //  - 已完成行：taskId 行右侧加 mono 时长「1h23m」
+  //  - header tasksCount：从「13」改为「13 项 · 8h32m」一次性展示数量 + 累计时长
   window.setAgentTaskList = function(rows) {
     rows = Array.isArray(rows) ? rows : [];
-    tasksCount.textContent = String(rows.length);
+
+    // 累计今日总时长（运行中 + 已完成都计入），格式化与 setAgentTaskList 共享 formatDurShort
+    var totalMin = 0;
+    for (var k = 0; k < rows.length; k++) {
+      var dm = rows[k] && rows[k].durationMinutes;
+      if (typeof dm === 'number' && dm > 0) totalMin += dm;
+    }
+    if (rows.length === 0) {
+      tasksCount.textContent = '0';
+    } else if (totalMin > 0) {
+      tasksCount.textContent = rows.length + ' 项 · ' + formatDurShort(totalMin);
+    } else {
+      tasksCount.textContent = rows.length + ' 项';
+    }
+
     // 驱动 .island.state-tasks 的 has-tasks 类：满态走 --tasks-w/h，空态走 --tasks-empty-w/h
     island.classList.toggle('has-tasks', rows.length > 0);
     if (rows.length === 0) {
@@ -1515,12 +1612,27 @@ html.theme-light .task-row:hover { background: rgba(255,255,255,0.06); }
       var prio = r.priority || '';
       var stat = r.status || '';
       var sc = statusClass(stat);
-      html += '<li class="task-row">'
+      var running = !!r.isRunning;
+      var durMin = (typeof r.durationMinutes === 'number' && r.durationMinutes > 0) ? r.durationMinutes : 0;
+      var durStr = durMin > 0 ? formatDurShort(durMin) : '';
+      var runningChip = running
+        ? '<span class="task-running-chip">\u25CF \u8FD0\u884C\u4E2D' + (durStr ? ' ' + escapeHtml(durStr) : '') + '</span>'
+        : '';
+      var doneDuration = (!running && durStr)
+        ? '<span class="task-duration">' + escapeHtml(durStr) + '</span>'
+        : '';
+      html += '<li class="task-row" data-status="' + (running ? 'running' : 'done') + '">'
             +   '<span class="task-dot ' + sc + '" aria-hidden="true"></span>'
-            +   '<span class="task-prio ' + prioClass(prio) + '">' + escapeHtml(prio || '—') + '</span>'
+            +   '<span class="task-prio ' + prioClass(prio) + '">' + escapeHtml(prio || '\u2014') + '</span>'
             +   '<div class="task-body">'
-            +     '<div class="task-summary">' + escapeHtml(r.summary || r.taskId || '') + '</div>'
-            +     '<div class="task-id">' + escapeHtml(r.taskId || '') + '</div>'
+            +     '<div class="task-summary-row">'
+            +       '<span class="task-summary">' + escapeHtml(r.summary || r.taskId || '') + '</span>'
+            +       runningChip
+            +     '</div>'
+            +     '<div class="task-id-row">'
+            +       '<span class="task-id">' + escapeHtml(r.taskId || '') + '</span>'
+            +       doneDuration
+            +     '</div>'
             +   '</div>'
             +   '<span class="task-dot ' + sc + '" aria-hidden="true"></span>'
             + '</li>';

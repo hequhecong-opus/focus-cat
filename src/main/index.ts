@@ -798,6 +798,10 @@ function buildNotchIdleHtml(
   // alert 展开尺寸 — notch 以下至少 36px 可视区
   const alertWidth = Math.min(Math.round(screenW * 0.28), 380);
   const alertHeight = Math.round(notchHeight * 2.8);
+  // 任务态 morph 目标尺寸：宽度比 alert 多 ~60px（容纳 P-N + summary + dot 横向布局），
+  // 高度容纳 max 6 行任务（每行 ~44px + 头部 ~30px + padding ~12px ≈ 360px）。
+  const tasksWidth = Math.min(Math.round(screenW * 0.32), 440);
+  const tasksHeight = 360;
 
   return `<!DOCTYPE html>
 <html>
@@ -822,6 +826,8 @@ function buildNotchIdleHtml(
   --notch-w: ${notchWidth}px;
   --alert-w: ${alertWidth}px;
   --alert-h: ${alertHeight}px;
+  --tasks-w: ${tasksWidth}px;
+  --tasks-h: ${tasksHeight}px;
   /* iOS Dynamic Island spring 调性（capsule morph 专用） */
   --ease-island: cubic-bezier(0.32, 0.72, 0, 1);
   /* iOS dark system colors（去霓虹） */
@@ -887,6 +893,11 @@ html, body {
 .island.state-alert {
   width: var(--alert-w);
   height: var(--alert-h);
+  border-radius: 0 0 22px 22px;
+}
+.island.state-tasks {
+  width: var(--tasks-w);
+  height: var(--tasks-h);
   border-radius: 0 0 22px 22px;
 }
 
@@ -1076,65 +1087,23 @@ html, body {
 .alert-level.level-3 { background: #F87171; }
 .alert-level.level-4 { background: #C084FC; }
 
-/* ===== TASK DRAWER (hover-on-notch agentTask listing) =====
-   形态：从 notch 下沿同源 morph 而出的 capsule —— 初始宽度对齐 notch 物理宽度
-   (var(--notch-w))，展开过程中 width / scaleY / border-radius 联动渐入。
-   收起反向播放，时长更短，给"贴回 notch"的快感。
-   pointer-events 永远关闭；命中靠 mousemove + hit-test JS 控制。 */
-.task-drawer {
-  position: absolute;
-  top: var(--notch-h);
-  left: var(--notch-cx);
-  /* 起点：宽度=notch，scaleY=0（贴在 notch 下沿），顶圆角 0 保持无缝对接 */
-  transform: translateX(-50%) scaleY(0);
-  transform-origin: top center;
-  width: var(--notch-w);
-  max-height: 60vh;
-  /* 配色：纯黑 + 中等 blur + 低 saturate 避免偏蓝/紫 */
-  background: rgba(0, 0, 0, 0.92);
-  backdrop-filter: blur(20px) saturate(125%);
-  -webkit-backdrop-filter: blur(20px) saturate(125%);
-  border-radius: 0 0 22px 22px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-top: 0;
-  box-shadow:
-    0 14px 40px rgba(0, 0, 0, 0.55),
-    0 2px 10px rgba(0, 0, 0, 0.4);
+/* ===== TASKS LAYER (hover-on-notch agentTask listing) =====
+   形态：与 idle / focus / alert 同源 morph —— .island 黑框自身从 idle 尺寸膨胀到
+   var(--tasks-w) × var(--tasks-h)，底圆角 22px，与 .state-alert 同一弹簧曲线。
+   layer-tasks 仅承载内部 list/header 布局，不参与外框 morph。 */
+.layer-tasks {
+  display: flex;
+  flex-direction: column;
   opacity: 0;
   pointer-events: none;
-  overflow: hidden;
-  /* 收起：0.28s 快速 morph 回 notch 宽度 + scaleY(0)；opacity 略晚 */
-  transition:
-    width 0.28s var(--ease-island),
-    transform 0.28s var(--ease-island),
-    border-radius 0.28s var(--ease-island),
-    opacity 0.18s ease-out;
-  will-change: width, transform, border-radius, opacity;
+  transition: opacity 0.25s ease-out 0.05s;
+  position: absolute;
+  inset: 0;
+  padding: calc(var(--notch-h) + 4px) 10px 10px;
   font-family: var(--font-system);
-  z-index: 9;
 }
-html.theme-light .task-drawer {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(0, 0, 0, 0.06);
-  box-shadow:
-    0 14px 40px rgba(0, 0, 0, 0.18),
-    0 2px 10px rgba(0, 0, 0, 0.1);
-}
-.task-drawer.open {
-  /* 终点：宽度 morph 到 75vw（在 1312px 屏幕约 984px），scaleY(1)，底圆角放大到 26px（squircle 感）*/
-  width: 75vw;
-  transform: translateX(-50%) scaleY(1);
-  border-radius: 0 0 26px 26px;
-  opacity: 1;
-  /* 展开：0.46s width/transform/border-radius 联动，opacity 稍快但延迟 0.04s 出 */
-  transition:
-    width 0.46s var(--ease-island),
-    transform 0.46s var(--ease-island),
-    border-radius 0.46s var(--ease-island),
-    opacity 0.22s ease-out 0.04s;
-}
-.task-drawer-header {
-  padding: 14px 16px 8px;
+.tasks-header {
+  padding: 0 6px 8px;
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.06em;
@@ -1143,9 +1112,10 @@ html.theme-light .task-drawer {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-shrink: 0;
 }
-html.theme-light .task-drawer-header { color: var(--ios-label-3); }
-.task-drawer-count {
+html.theme-light .tasks-header { color: var(--ios-label-3); }
+.tasks-count {
   font-family: var(--text-mono);
   font-size: 10px;
   font-weight: 500;
@@ -1155,19 +1125,20 @@ html.theme-light .task-drawer-header { color: var(--ios-label-3); }
   color: var(--ios-label-2);
   letter-spacing: 0.04em;
 }
-.task-drawer-list {
+.tasks-list {
   list-style: none;
   margin: 0;
-  padding: 4px 8px 10px;
+  padding: 2px 4px 6px;
   overflow-y: auto;
-  max-height: calc(60vh - 40px);
+  flex: 1 1 auto;
+  min-height: 0;
 }
-.task-drawer-list::-webkit-scrollbar { width: 4px; }
-.task-drawer-list::-webkit-scrollbar-thumb {
+.tasks-list::-webkit-scrollbar { width: 4px; }
+.tasks-list::-webkit-scrollbar-thumb {
   background: rgba(235,235,245,0.12);
   border-radius: 2px;
 }
-html.theme-light .task-drawer-list::-webkit-scrollbar-thumb {
+html.theme-light .tasks-list::-webkit-scrollbar-thumb {
   background: rgba(0,0,0,0.12);
 }
 /* 任务行：dot + 优先级 mono 文字 + 概要堆叠 + 尾部状态 dot 极简排版 */
@@ -1239,7 +1210,7 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.task-drawer-empty {
+.tasks-empty {
   padding: 28px 16px;
   text-align: center;
   font-size: 12px;
@@ -1251,14 +1222,22 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
 .island[data-state="idle"] .layer-idle { opacity: 1; pointer-events: auto; }
 .island[data-state="idle"] .layer-focus { opacity: 0; pointer-events: none; }
 .island[data-state="idle"] .layer-alert { opacity: 0; pointer-events: none; }
+.island[data-state="idle"] .layer-tasks { opacity: 0; pointer-events: none; }
 
 .island[data-state="focus"] .layer-focus { opacity: 1; pointer-events: auto; }
 .island[data-state="focus"] .layer-idle { opacity: 0; pointer-events: none; }
 .island[data-state="focus"] .layer-alert { opacity: 0; pointer-events: none; }
+.island[data-state="focus"] .layer-tasks { opacity: 0; pointer-events: none; }
 
 .island[data-state="alert"] .layer-alert { opacity: 1; pointer-events: auto; }
 .island[data-state="alert"] .layer-idle { opacity: 0; pointer-events: none; }
 .island[data-state="alert"] .layer-focus { opacity: 0; pointer-events: none; }
+.island[data-state="alert"] .layer-tasks { opacity: 0; pointer-events: none; }
+
+.island[data-state="tasks"] .layer-tasks { opacity: 1; pointer-events: auto; }
+.island[data-state="tasks"] .layer-idle { opacity: 0; pointer-events: none; }
+.island[data-state="tasks"] .layer-focus { opacity: 0; pointer-events: none; }
+.island[data-state="tasks"] .layer-alert { opacity: 0; pointer-events: none; }
 
 /* ===== ANIMATIONS ===== */
 @keyframes catBreathe {
@@ -1324,18 +1303,17 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
     <div class="alert-level" id="alertLevel"></div>
   </div>
 
-</div>
-
-<!-- AgentTask 抽屉：hover notch 时下拉，展示今日 agentTask 行；
-     与灵动岛同层但不抢占点击（pointer-events: none + mousemove hit-test 由 JS 控制） -->
-<div class="task-drawer" id="taskDrawer" data-open="0">
-  <div class="task-drawer-header">
-    <span>Today's agent tasks</span>
-    <span class="task-drawer-count" id="taskDrawerCount">0</span>
+  <!-- TASKS LAYER (hover notch 时由 island 本体 morph 展开，承载今日 agentTask 行) -->
+  <div class="layer-tasks" id="tasksLayer">
+    <div class="tasks-header">
+      <span>Today's agent tasks</span>
+      <span class="tasks-count" id="tasksCount">0</span>
+    </div>
+    <ul class="tasks-list" id="tasksListBody">
+      <div class="tasks-empty" id="tasksEmpty">今日暂无 agent 任务</div>
+    </ul>
   </div>
-  <ul class="task-drawer-list" id="taskDrawerList">
-    <div class="task-drawer-empty" id="taskDrawerEmpty">今日暂无 agent 任务</div>
-  </ul>
+
 </div>
 
 <script>
@@ -1351,11 +1329,14 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
 
   var currentState = 'idle';
   var alertTimer = null;
+  // 鼠标是否仍悬停在 notch / 任务态 island 区域内（用于 alert 收回后决定回 idle 还是 tasks）
+  var tasksHover = false;
 
   function setIslandState(state) {
-    island.classList.remove('state-focus', 'state-alert');
+    island.classList.remove('state-focus', 'state-alert', 'state-tasks');
     if (state === 'focus') island.classList.add('state-focus');
     if (state === 'alert') island.classList.add('state-alert');
+    if (state === 'tasks') island.classList.add('state-tasks');
     island.setAttribute('data-state', state);
     currentState = state;
   }
@@ -1401,7 +1382,8 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
 
     alertTimer = setTimeout(function() {
       alertTimer = null;
-      setIslandState('idle');
+      // alert 收回时：若鼠标仍悬停在 notch 物理区域则回到 tasks 态，否则回 idle
+      setIslandState(tasksHover ? 'tasks' : 'idle');
     }, 4500);
   };
 
@@ -1411,7 +1393,7 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
   window.showPanel = function() { /* deprecated */ };
   window.collapse = function() {
     if (alertTimer) { clearTimeout(alertTimer); alertTimer = null; }
-    setIslandState('idle');
+    setIslandState(tasksHover ? 'tasks' : 'idle');
   };
 
   window.updateStats = function(focusTime) {
@@ -1432,25 +1414,21 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
   };
 
   // ============================================================
-  // AgentTask 抽屉：hover notch 物理区域时下拉，鼠标离开 300ms 后收起
+  // AgentTask 任务态：hover notch 物理区域 → island 本体 morph 展开为
+  // var(--tasks-w)×var(--tasks-h) 的黑框，承载今日 agentTask 列表。
+  // 鼠标离开 300ms 后回 idle；alert 触发时 alert 抢占；alert 收回若仍 hover 回 tasks。
   // ============================================================
   // 注：NotchWindow 全屏透明 + setIgnoreMouseEvents(true,{forward:true})，
-  //     mousemove 事件 forward 到 renderer，但点击会穿透到桌面 — 所以抽屉只看不动手
+  //     mousemove 事件 forward 到 renderer，但点击会穿透到桌面 — 所以任务态只看不动手
   var NOTCH_X = ${notchX};
   var NOTCH_W = ${notchWidth};
   var NOTCH_H = ${notchHeight};
-  // 抽屉宽度（与 CSS 一致）+ 居中偏移，构造扩展 hit-test 矩形
-  var DRAWER_HALF_W = 180;
-  // 抽屉打开时，hover 命中盒扩展到抽屉外接矩形（保持张开）
-  var DRAWER_MAX_H = Math.round(window.innerHeight * 0.6);
 
-  var drawer = document.getElementById('taskDrawer');
-  var drawerList = document.getElementById('taskDrawerList');
-  var drawerEmpty = document.getElementById('taskDrawerEmpty');
-  var drawerCount = document.getElementById('taskDrawerCount');
-  var drawerOpen = false;
-  var drawerCloseTimer = null;
-  var DRAWER_CLOSE_DELAY = 300;
+  var tasksListBody = document.getElementById('tasksListBody');
+  var tasksEmpty = document.getElementById('tasksEmpty');
+  var tasksCount = document.getElementById('tasksCount');
+  var tasksCloseTimer = null;
+  var TASKS_CLOSE_DELAY = 300;
 
   function statusClass(status) {
     if (!status) return '';
@@ -1475,14 +1453,13 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
   }
 
   // 渲染任务列表（由主进程通过 executeJavaScript 调 setAgentTaskList(rows) 推送）
-  // 新极简排版：[lead status dot] + [P-N mono] + [summary+id stack] + [trail status dot]
-  // 配色与 pill 块一律删除，靠透明度阶梯与 5px 圆形 dot 表达层级。
+  // 目标容器：layer-tasks 内部 #tasksListBody（替代旧 #taskDrawerList）
   window.setAgentTaskList = function(rows) {
     rows = Array.isArray(rows) ? rows : [];
-    drawerCount.textContent = String(rows.length);
+    tasksCount.textContent = String(rows.length);
     if (rows.length === 0) {
-      drawerList.innerHTML = '';
-      drawerList.appendChild(drawerEmpty);
+      tasksListBody.innerHTML = '';
+      tasksListBody.appendChild(tasksEmpty);
       return;
     }
     var html = '';
@@ -1501,43 +1478,48 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
             +   '<span class="task-dot ' + sc + '" aria-hidden="true"></span>'
             + '</li>';
     }
-    drawerList.innerHTML = html;
+    tasksListBody.innerHTML = html;
   };
 
-  function openDrawer() {
-    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null; }
-    if (drawerOpen) return;
-    drawerOpen = true;
-    drawer.classList.add('open');
-    drawer.setAttribute('data-open', '1');
+  // ===== Hit-test 状态机：tasksHover 标志 + 进入/退出 =====
+  function enterTasks() {
+    // 任何取消中的"退出 tasks"调度都要清掉
+    if (tasksCloseTimer) { clearTimeout(tasksCloseTimer); tasksCloseTimer = null; }
+    tasksHover = true;
+    // 仅在 idle 时主动切到 tasks；focus / alert 进行中不抢占（alert 收回后会自检 tasksHover）
+    if (currentState === 'idle') {
+      setIslandState('tasks');
+    }
   }
-  function scheduleClose() {
-    if (drawerCloseTimer) return; // 已在等待
-    drawerCloseTimer = setTimeout(function() {
-      drawerCloseTimer = null;
-      drawerOpen = false;
-      drawer.classList.remove('open');
-      drawer.setAttribute('data-open', '0');
-    }, DRAWER_CLOSE_DELAY);
+  function scheduleLeaveTasks() {
+    if (tasksCloseTimer) return;
+    tasksCloseTimer = setTimeout(function() {
+      tasksCloseTimer = null;
+      tasksHover = false;
+      // 300ms 后若仍在 tasks 态则回 idle；若期间被 alert 抢占（currentState==='alert'），不动它
+      if (currentState === 'tasks') {
+        setIslandState('idle');
+      }
+    }, TASKS_CLOSE_DELAY);
   }
 
   function isInsideNotch(x, y) {
     // notch 物理区域：menubar 凹槽矩形
     return x >= NOTCH_X && x <= NOTCH_X + NOTCH_W && y >= 0 && y <= NOTCH_H;
   }
-  function isInsideDrawer(x, y) {
-    if (!drawerOpen) return false;
-    // 抽屉位置：top=NOTCH_H，左右居中（CSS translateX(-50%)），宽 360px
-    var rect = drawer.getBoundingClientRect();
+  function isInsideIslandWhenExpanded(x, y) {
+    // 任务态展开时，整个 island 黑框外接矩形也算 hover 区，避免鼠标移入面板就收起
+    if (currentState !== 'tasks') return false;
+    var rect = island.getBoundingClientRect();
     return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   }
 
   document.addEventListener('mousemove', function(e) {
     var x = e.clientX, y = e.clientY;
-    if (isInsideNotch(x, y) || isInsideDrawer(x, y)) {
-      openDrawer();
-    } else if (drawerOpen) {
-      scheduleClose();
+    if (isInsideNotch(x, y) || isInsideIslandWhenExpanded(x, y)) {
+      enterTasks();
+    } else if (tasksHover) {
+      scheduleLeaveTasks();
     }
   }, { passive: true });
 

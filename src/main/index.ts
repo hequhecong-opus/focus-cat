@@ -828,6 +828,9 @@ function buildNotchIdleHtml(
   --alert-h: ${alertHeight}px;
   --tasks-w: ${tasksWidth}px;
   --tasks-h: ${tasksHeight}px;
+  /* 任务态空态尺寸：rows.length===0 时的提示胶囊（黑框 morph 到此） */
+  --tasks-empty-w: 280px;
+  --tasks-empty-h: 96px;
   /* iOS Dynamic Island spring 调性（capsule morph 专用） */
   --ease-island: cubic-bezier(0.32, 0.72, 0, 1);
   /* iOS dark system colors（去霓虹） */
@@ -896,9 +899,15 @@ html, body {
   border-radius: 0 0 22px 22px;
 }
 .island.state-tasks {
+  border-radius: 0 0 22px 22px;
+}
+.island.state-tasks.has-tasks {
   width: var(--tasks-w);
   height: var(--tasks-h);
-  border-radius: 0 0 22px 22px;
+}
+.island.state-tasks:not(.has-tasks) {
+  width: var(--tasks-empty-w);
+  height: var(--tasks-empty-h);
 }
 
 /* ===== CSS CAT CHARACTER ===== */
@@ -1130,6 +1139,7 @@ html.theme-light .tasks-header { color: var(--ios-label-3); }
   margin: 0;
   padding: 2px 4px 6px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -1210,12 +1220,26 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 空态：rows.length===0 时显示在 layer-tasks 内（替代 tasksListBody），居中双行 */
 .tasks-empty {
-  padding: 28px 16px;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px 12px;
   text-align: center;
-  font-size: 12px;
-  color: var(--ios-label-3);
   letter-spacing: 0.02em;
+}
+.tasks-empty-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ios-label);
+}
+.tasks-empty-hint {
+  font-size: 11px;
+  margin-top: 4px;
+  color: var(--ios-label-3);
 }
 
 /* ===== STATE VISIBILITY SWITCHING ===== */
@@ -1309,9 +1333,11 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
       <span>Today's agent tasks</span>
       <span class="tasks-count" id="tasksCount">0</span>
     </div>
-    <ul class="tasks-list" id="tasksListBody">
-      <div class="tasks-empty" id="tasksEmpty">今日暂无 agent 任务</div>
-    </ul>
+    <ul class="tasks-list" id="tasksListBody"></ul>
+    <div class="tasks-empty" id="tasksEmpty">
+      <div class="tasks-empty-title">今日暂无 agent 任务</div>
+      <div class="tasks-empty-hint">agentTask 完成后会出现在这里</div>
+    </div>
   </div>
 
 </div>
@@ -1457,11 +1483,16 @@ html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
   window.setAgentTaskList = function(rows) {
     rows = Array.isArray(rows) ? rows : [];
     tasksCount.textContent = String(rows.length);
+    // 驱动 .island.state-tasks 的 has-tasks 类：满态走 --tasks-w/h，空态走 --tasks-empty-w/h
+    island.classList.toggle('has-tasks', rows.length > 0);
     if (rows.length === 0) {
       tasksListBody.innerHTML = '';
-      tasksListBody.appendChild(tasksEmpty);
+      tasksListBody.style.display = 'none';
+      tasksEmpty.style.display = 'flex';
       return;
     }
+    tasksEmpty.style.display = 'none';
+    tasksListBody.style.display = '';
     var html = '';
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i] || {};

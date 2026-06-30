@@ -840,47 +840,12 @@ function formatTime(timestamp: number): string {
 
 /**
  * LLM 智能心流评估
- * 在心流进入/退出的关键节点调用，基于截屏分析 + 切换事件上下文判断心流状态
+ * 走 friday C4 /api/inference/flow-evaluate；friday 不可达/失败 → 规则降级。
+ * 老的 DashScope 直连路径已下线。
  */
 export async function evaluateFlowState(context: FlowEvalContext): Promise<FlowEvalResult> {
-  // 灰度开关（P1-T2）：FRIDAY_FLOW_MIGRATED=true 时心流评估走 friday C4 /api/inference/flow-evaluate。
-  if (process.env.FRIDAY_FLOW_MIGRATED !== 'false') {
-    const fridayResult = await callFridayFlowEval(context);
-    return fridayResult ?? buildFallbackEvalResult(context); // friday 不可达/失败 → 规则降级
-  }
-  const apiKey = await getApiKey();
-  if (!apiKey) {
-    return buildFallbackEvalResult(context);
-  }
-
-  try {
-    const client = createClient(apiKey);
-    const prompt = buildFlowEvalPrompt(context);
-
-    const response = await withTimeout(
-      client.chat.completions.create({
-        model: 'qwen3.6-flash',
-        messages: [
-          { role: 'system', content: FLOW_EVAL_SYSTEM_PROMPT },
-          { role: 'user', content: prompt },
-        ],
-        max_tokens: 400,
-        temperature: 0.3,
-        extra_body: { enable_thinking: false },
-      } as any),
-      45000,
-      'evaluateFlowState',
-    );
-    if (!response) {
-      return buildFallbackEvalResult(context);
-    }
-
-    const content = response.choices[0]?.message?.content || '';
-    return parseFlowEvalResponse(content, context);
-  } catch (error) {
-    console.error('[AIService] Flow evaluation failed:', error);
-    return buildFallbackEvalResult(context);
-  }
+  const fridayResult = await callFridayFlowEval(context);
+  return fridayResult ?? buildFallbackEvalResult(context);
 }
 
 // ── friday 迁移路径（P1-T1/T2，灰度默认关）──
@@ -932,89 +897,6 @@ async function callFridayClassifyTasks(taskSummaries: string[]): Promise<TaskCla
   }
 }
 
-const FLOW_EVAL_SYSTEM_PROMPT = `你是一个心流状态分析专家。根据用户的应用切换事件和截屏分析结果，判断用户是否处于心流状态。
-
-心流（Flow）的心理学定义：完全沉浸在一项活动中，注意力高度集中，时间感消失。
-
-关键判断原则：
-1. **同一任务内的跨应用切换不破坏心流**：IDE→浏览器查文档→回IDE，这是围绕同一任务的正常工作流
-2. **判断"做同一件事"而非"用同一个APP"**：关注用户的工作意图是否连贯
-3. **AI协作是深度工作**：在 IDE 中与 AI Agent 协作（Aone Copilot、Qoder）属于深度工作
-4. **短暂IM查看可容忍**：快速查看工作消息并回来不算打断
-5. **多任务切换才算真正退出心流**：频繁在不相关任务间切换（如一边写代码一边回消息一边看文档）
-
-flowDescription 核心要求：
-- 必须是**用户视角正在做的事情/项目目标**，而不是工具或活动类型
-- 好的示例：「升级专注喵」「升级社媒矩阵账号Agent」「排查订单超时问题」
-- 坏的示例：「AI协作开发」「深度工作」「代码编写」「IDEA编程」
-- 从截屏内容和项目名推断用户在做什么事，用自然语言概括
-
-严格按以下 JSON 格式输出，不要输出其他内容：
-{
-  "isInFlow": true/false,
-  "confidence": "high/medium/low",
-  "flowDescription": "用户正在做的事（15字以内，如'升级专注喵'、'排查登录异常'）",
-  "reasoning": "判断理由（50字以内）"
-}`;
-
-function buildFlowEvalPrompt(context: FlowEvalContext): string {
-  const trigger = context.evaluationTrigger === 'entering_flow' ? '即将进入心流' : '可能退出心流';
-
-  let prompt = `## 评估场景\n${trigger}\n\n`;
-  prompt += `## 当前状态\n${context.currentState}，已持续 ${context.stateDurationMinutes} 分钟\n\n`;
-
-  if (context.recentSwitches.length > 0) {
-    prompt += `## 最近应用切换（从旧到新）\n`;
-    for (const sw of context.recentSwitches.slice(-10)) {
-      const time = formatTime(sw.timestamp);
-      prompt += `- ${time} | ${sw.fromApp} → ${sw.toApp}\n`;
-    }
-    prompt += '\n';
-  }
-
-  if (context.recentInsightSummaries.length > 0) {
-    prompt += `## 最近截屏分析（从旧到新）\n`;
-    for (const insight of context.recentInsightSummaries.slice(-5)) {
-      const project = insight.project ? ` [${insight.project}]` : '';
-      prompt += `- ${insight.time} | ${insight.activity}${project} | ${insight.detail}\n`;
-    }
-    prompt += '\n';
-  }
-
-  if (context.latestInsight) {
-    prompt += `## 最新截屏\n`;
-    prompt += `- 活动: ${context.latestInsight.primaryActivity}\n`;
-    prompt += `- 详情: ${context.latestInsight.activityDetail}\n`;
-    prompt += `- 项目: ${context.latestInsight.projectName || '未知'}\n\n`;
-  }
-
-  prompt += `请判断用户${context.evaluationTrigger === 'entering_flow' ? '是否进入了心流' : '是否真的退出了心流'}。flowDescription 请描述用户正在做的具体事情（如"升级专注喵"），而不是活动类型（如"AI协作"）。`;
-  return prompt;
-}
-
-function parseFlowEvalResponse(content: string, context: FlowEvalContext): FlowEvalResult {
-  try {
-    const cleaned = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-    const jsonMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/) || cleaned.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      console.warn('[AIService] No JSON in flow eval response:', content.slice(0, 200));
-      return buildFallbackEvalResult(context);
-    }
-    const jsonStr = jsonMatch[1] || jsonMatch[0];
-    const parsed = JSON.parse(jsonStr.trim());
-
-    return {
-      isInFlow: parsed.isInFlow === true,
-      confidence: parsed.confidence || 'medium',
-      flowDescription: parsed.flowDescription || buildFallbackDescription(context),
-      reasoning: parsed.reasoning || '',
-    };
-  } catch (error) {
-    console.warn('[AIService] Failed to parse flow eval:', error);
-    return buildFallbackEvalResult(context);
-  }
-}
-
 export function buildFallbackEvalResult(context: FlowEvalContext): FlowEvalResult {
   const isEntering = context.evaluationTrigger === 'entering_flow';
   return {
@@ -1038,93 +920,17 @@ function buildFallbackDescription(context: FlowEvalContext): string {
 // ===== AgentTask LLM 智能归类 =====
 
 import { TaskClassification } from '../shared/types';
-
-const TASK_CLASSIFY_SYSTEM_PROMPT = `你是一个项目分类助手。根据 Agent 任务的名称/概要，将它们归类到对应的项目中。
-
-规则：
-1. 功能相关或主题相似的任务归为同一项目
-2. 每个项目起一个简短中文名（2-6字），能一眼看懂是什么项目
-3. 每个项目配一个最贴切的 emoji
-4. 严格返回 JSON 数组，不要包含其他内容
-
-返回格式：
-[
-  { "taskSummary": "原始任务概要", "projectName": "项目名", "projectEmoji": "🐱" }
-]`;
-
 /**
- * 调用 LLM 对 AgentTask 进行项目维度归类
- * 降级策略：LLM 不可用时所有任务归入"未分类"
+ * 调用 friday 对 AgentTask 进行项目维度归类。
+ * friday 不可达/失败时所有任务归入"未分类"。老的 DashScope 直连路径已下线。
  */
 export async function classifyAgentTasks(
   taskSummaries: string[]
 ): Promise<TaskClassification[]> {
   if (taskSummaries.length === 0) return [];
 
-  // 灰度开关（P1-T2）：FRIDAY_CLASSIFY_MIGRATED=true 时归类走 friday C6 /api/inference/classify-tasks。
-  if (process.env.FRIDAY_CLASSIFY_MIGRATED !== 'false') {
-    const fridayResult = await callFridayClassifyTasks(taskSummaries);
-    return fridayResult ?? buildFallbackClassification(taskSummaries);
-  }
-
-  const apiKey = await getApiKey();
-  if (!apiKey) {
-    return buildFallbackClassification(taskSummaries);
-  }
-
-  try {
-    const client = createClient(apiKey);
-    const userPrompt = `任务列表：\n${taskSummaries.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
-
-    const response = await withTimeout(
-      client.chat.completions.create({
-        model: 'qwen3.7-plus',
-        messages: [
-          { role: 'system', content: TASK_CLASSIFY_SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-        max_tokens: 800,
-        temperature: 0.3,
-      }),
-      20000,
-      'classifyAgentTasks',
-    );
-    if (!response) return buildFallbackClassification(taskSummaries);
-
-    const content = response.choices[0]?.message?.content;
-    if (!content) return buildFallbackClassification(taskSummaries);
-
-    return parseClassificationResponse(content, taskSummaries);
-  } catch (error) {
-    console.warn('[AIService] classifyAgentTasks failed:', error);
-    return buildFallbackClassification(taskSummaries);
-  }
-}
-
-function parseClassificationResponse(
-  content: string,
-  taskSummaries: string[]
-): TaskClassification[] {
-  try {
-    const cleaned = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-    const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) return buildFallbackClassification(taskSummaries);
-
-    const parsed: TaskClassification[] = JSON.parse(jsonMatch[0]);
-    if (!Array.isArray(parsed)) return buildFallbackClassification(taskSummaries);
-
-    // 确保每个输入任务都有对应的分类结果
-    return taskSummaries.map(summary => {
-      const found = parsed.find(
-        p => p.taskSummary === summary || summary.includes(p.taskSummary)
-      );
-      return found
-        ? { taskSummary: summary, projectName: found.projectName, projectEmoji: found.projectEmoji }
-        : { taskSummary: summary, projectName: '未分类', projectEmoji: '📦' };
-    });
-  } catch {
-    return buildFallbackClassification(taskSummaries);
-  }
+  const fridayResult = await callFridayClassifyTasks(taskSummaries);
+  return fridayResult ?? buildFallbackClassification(taskSummaries);
 }
 
 export function buildFallbackClassification(taskSummaries: string[]): TaskClassification[] {

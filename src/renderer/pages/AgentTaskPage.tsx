@@ -76,12 +76,16 @@ export function AgentTaskPage() {
       const d = dRes.status === 'fulfilled' ? dRes.value : undefined;
       if (a) setAnalysis(a);
       if (d) setDailyAnalysis(d);
-      // 两份数据都有效时才刷新缓存时间 + 持久化 + 清掉快速摘要
+      // 两份数据都有效时才刷新缓存时间 + 持久化；同时重拉一次 fastSummary
+      // 以同步最新任务集（不能直接 setFastSummary(null)，否则新任务在 LLM 到货后
+      // 会因 displayAnalysis 退回到纯 cached/analysis 而暂时"消失"直到下一轮轮询）。
       if (a && d) {
         const now = Date.now();
         setCachedAt(now);
         saveAgentTaskCache(a, d, now);
-        setFastSummary(null);
+        // 异步重拉 fastSummary（不 await，避免阻塞 finally 中 refreshing 重置）；
+        // 合并函数会把 fast 中已在 a 里出现的任务的 projectName 继承下来，无闪烁。
+        void loadFastSummary();
       }
     } catch (error) {
       console.error('Failed to load agent task analysis:', error);
@@ -89,11 +93,12 @@ export function AgentTaskPage() {
       clearTimeout(watchdog);
       if (mountedRef.current) setRefreshing(false);
     }
-  }, []);
+  }, [loadFastSummary]);
 
   useEffect(() => {
-    // 无缓存时立即拉快速摘要（秒出常规数据），有缓存则缓存已够快，跳过。
-    if (!cache) loadFastSummary();
+    // 即使有缓存也要拉一次快速摘要——本地 INDEX.md 扫描毫秒级返回，
+    // 与缓存合并后能让"新建 agentTask 立即出现"，不必等 30s 轮询的 LLM 归类。
+    loadFastSummary();
     // 后台异步拉完整分析（含 LLM），30s 轮询保持新鲜。
     loadData();
     // P1 修复：页面隐藏时跳过轮询，避免无谓 LLM 调用（getAgentTaskAnalysis 走 LLM，耗时不菲）；
@@ -109,12 +114,18 @@ export function AgentTaskPage() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [loadData, loadFastSummary, cache]);
+  }, [loadData, loadFastSummary]);
 
-  // 渲染优先级：完整分析（缓存或已加载）> 快速摘要（无 LLM）> 骨架屏（啥都没有）
-  const displayAnalysis = analysis ?? (fastSummary ? synthesizePartialAnalysis(fastSummary) : null);
-  // 是否处于"已有常规数据、LLM 项目分类仍在后台进行"的过渡态
-  const classifying = !analysis && !!fastSummary;
+  // 渲染优先级：fastSummary + cached/analysis 合并（即时显示新任务，旧任务继承 LLM 项目分类）
+  // > 仅 analysis > 仅 fastSummary（首屏兜底）> 骨架屏
+  // 关键：当 fastSummary 与 analysis 都在时调用 mergeFastIntoAnalysis，让新增 agentTask
+  // 不必等下一轮 LLM 归类（30s）就立即出现在列表/看板中。
+  const displayAnalysis = fastSummary
+    ? (analysis ? mergeFastIntoAnalysis(fastSummary, analysis) : synthesizePartialAnalysis(fastSummary))
+    : analysis;
+  // "正在分类项目…"指示器：fastSummary 中有 taskId 不存在于 cached analysis 时为 true
+  // （新任务还没被 LLM 归类的过渡态）。
+  const classifying = !!fastSummary && hasUnclassifiedTasks(fastSummary, analysis);
 
   if (!displayAnalysis) {
     return <AgentTaskSkeleton />;
@@ -843,6 +854,82 @@ function synthesizePartialAnalysis(summary: AgentTaskSummary): AgentTaskAnalysis
   };
 
   return { summary, projectGroups: [], overallStats, taskDetails };
+}
+
+/**
+ * 差量合并 fastSummary 与 cached analysis（方案 B）：
+ * - 任务集以 fast.tasks 为权威（INDEX.md 最新一手数据，新增 agentTask 立即生效）
+ * - taskDetails：fast 中每个任务都生成一项；已在 cached 中出现的 taskId 继承 projectName/lastCheckpoint，
+ *   新 taskId 的 projectName 置 ''、lastCheckpoint 置 null（待 LLM 归类后下一轮覆盖）
+ * - projectGroups：继承 cached 的项目分类，过滤掉已不在 fast.tasks 中的 taskId，重算每组 taskCount
+ *   （LLM 归类到货后由 analysis 整体替换；新 taskId 在这里暂不入组，等 LLM 给项目名后下一轮才出现）
+ * - overallStats：用 fast.tasks 全量重算（公式与 synthesizePartialAnalysis 一致）
+ * - summary：直接用 fast
+ *
+ * 关键效果：新增 agentTask 在下一次 30s 轮询前就出现在列表/看板中，旧任务的项目分类不闪烁。
+ */
+function mergeFastIntoAnalysis(fast: AgentTaskSummary, cached: AgentTaskAnalysis): AgentTaskAnalysis {
+  const { tasks } = fast;
+  const now = Date.now();
+
+  // 索引 cached 的 taskDetails 以便 O(1) 查询继承字段
+  const cachedDetailById = new Map<string, AgentTaskDetail>();
+  for (const d of cached.taskDetails) cachedDetailById.set(d.taskId, d);
+
+  const taskDetails: AgentTaskDetail[] = tasks.map(task => {
+    const startMs = parseTimeToMs(task.startTime);
+    const endMs = task.endTime ? parseTimeToMs(task.endTime) : now;
+    const durationMinutes = startMs > 0 ? Math.round((endMs - startMs) / 60000) : 0;
+    const prior = cachedDetailById.get(task.taskId);
+    return {
+      taskId: task.taskId,
+      projectName: prior?.projectName ?? '',
+      durationMinutes,
+      lastCheckpoint: prior?.lastCheckpoint ?? null,
+    };
+  });
+
+  // 过滤 cached.projectGroups：移除已不在 fast.tasks 中的 taskId；taskCount 同步重算
+  const fastTaskIds = new Set(tasks.map(t => t.taskId));
+  const projectGroups: ProjectTaskGroup[] = cached.projectGroups
+    .map(group => {
+      const filteredTaskIds = group.taskIds.filter(id => fastTaskIds.has(id));
+      return {
+        ...group,
+        taskIds: filteredTaskIds,
+        taskCount: filteredTaskIds.length,
+      };
+    })
+    .filter(group => group.taskCount > 0);
+
+  // overallStats 用 fast 全量重算（与 synthesizePartialAnalysis 公式一致）
+  const completedTasks = tasks.filter(t => t.status === '运行成功' || t.status === '部分成功');
+  const completedDurations = taskDetails
+    .filter(d => completedTasks.some(t => t.taskId === d.taskId))
+    .map(d => d.durationMinutes);
+  const allDurations = taskDetails.map(d => d.durationMinutes).filter(d => d > 0);
+
+  const overallStats = {
+    totalTasks: tasks.length,
+    successRate: tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0,
+    avgDurationMinutes: completedDurations.length > 0
+      ? Math.round(completedDurations.reduce((a, b) => a + b, 0) / completedDurations.length)
+      : 0,
+    longestTaskMinutes: allDurations.length > 0 ? Math.max(...allDurations) : 0,
+    totalWorkMinutes: allDurations.reduce((a, b) => a + b, 0),
+  };
+
+  return { summary: fast, projectGroups, overallStats, taskDetails };
+}
+
+/**
+ * fastSummary 中是否存在 cached analysis 还未归类的新任务。
+ * 用于驱动"正在分类项目…"过渡指示器。
+ */
+function hasUnclassifiedTasks(fast: AgentTaskSummary, cached: AgentTaskAnalysis | null): boolean {
+  if (!cached) return true; // 无 cached 时一切都未分类
+  const classified = new Set(cached.taskDetails.map(d => d.taskId));
+  return fast.tasks.some(t => !classified.has(t.taskId));
 }
 
 /** 维度桶键 → 展示标签 */

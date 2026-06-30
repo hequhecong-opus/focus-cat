@@ -1121,8 +1121,8 @@ html.theme-light .task-drawer {
     0 2px 10px rgba(0, 0, 0, 0.1);
 }
 .task-drawer.open {
-  /* 终点：宽度 morph 到 340px，scaleY(1)，底圆角放大到 26px（squircle 感）*/
-  width: 340px;
+  /* 终点：宽度 morph 到 75vw（在 1312px 屏幕约 984px），scaleY(1)，底圆角放大到 26px（squircle 感）*/
+  width: 75vw;
   transform: translateX(-50%) scaleY(1);
   border-radius: 0 0 26px 26px;
   opacity: 1;

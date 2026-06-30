@@ -197,7 +197,11 @@ export class ReportScheduler {
     // 灰度开关（P2-T1）：FRIDAY_DAILY_REPORT_MIGRATED=true 时日报走 friday A 形态 agent loop
     // （daily-report skill v2 + friday_submit_daily_report）。推 schedule.daily_report 事件触发，
     // 跳过本地 generateDailyReport。报告写入 friday historical-notes（focus-cat 前端回显留后续 polish）。
-    if (process.env.FRIDAY_DAILY_REPORT_MIGRATED !== 'false') {
+    //
+    // bugfix 20260630_151949_修复日报功能：原写法 `!== 'false'` 默认走 friday，但 friday→focus-cat
+    // 前端回显仍是 TODO，导致 TodayPage `getRecentReports` 永远拿不到当日日报，UI 视角等同失效。
+    // 恢复为 opt-in 语义（=== 'true' 才走 friday），默认运行本地 LLM/规则 pipeline + saveDailyReport。
+    if (process.env.FRIDAY_DAILY_REPORT_MIGRATED === 'true') {
       await this.publishDailyReportEvent(dateStr);
       // 标记今日已生成，避免 17:00-23:59 idle 60s 重复推 friday 事件
       this.todayReportGenerated = true;

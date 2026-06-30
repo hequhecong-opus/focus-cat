@@ -858,6 +858,19 @@ html.theme-light {
   --dot-failed:  #D93B30;     /* 亮底降饱和红 */
   --dot-default: rgba(0,0,0,0.28);
 }
+/* light 主题下灵动岛永远黑底 (.island background: #000000)。
+   通过 CSS var 作用域提升把 .island 内部 token 锁回暗主题浅色版，
+   避免 html.theme-light 全局把这些 token 改成黑系后造成黑底黑字。
+   --dot-running / --dot-failed 保留 light 分支的降饱和值（亮度仍够，黑底上可读）。
+   --ios-fill-quaternary 控制 .tasks-count 徽章底色，黑底上须改回浅色 fill。*/
+html.theme-light .island {
+  --ios-label: #F5F5F7;
+  --ios-label-2: rgba(235,235,245,0.6);
+  --ios-label-3: rgba(235,235,245,0.35);
+  --ios-fill-quaternary: rgba(235,235,245,0.12);
+  --dot-success: rgba(245,245,247,0.92);
+  --dot-default: rgba(235,235,245,0.3);
+}
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
   width: ${screenW}px;
@@ -1123,7 +1136,8 @@ html, body {
   align-items: center;
   flex-shrink: 0;
 }
-html.theme-light .tasks-header { color: var(--ios-label-3); }
+/* island 内部 token 已通过 html.theme-light .island 作用域锁回暗主题浅色版，
+   原 html.theme-light .tasks-header 主题分支已无必要（默认 var(--ios-label-3) 即浅色），删除。*/
 .tasks-count {
   font-family: var(--text-mono);
   font-size: 10px;
@@ -1148,8 +1162,9 @@ html.theme-light .tasks-header { color: var(--ios-label-3); }
   background: rgba(235,235,245,0.12);
   border-radius: 2px;
 }
+/* .island 永远黑底，light 主题下滚动条改用浅色（白系）才可见 */
 html.theme-light .tasks-list::-webkit-scrollbar-thumb {
-  background: rgba(0,0,0,0.12);
+  background: rgba(255,255,255,0.12);
 }
 /* 任务行：dot + 优先级 mono 文字 + 概要堆叠 + 尾部状态 dot 极简排版 */
 .task-row {
@@ -1163,7 +1178,8 @@ html.theme-light .tasks-list::-webkit-scrollbar-thumb {
 }
 .task-row + .task-row { margin-top: 1px; }
 .task-row:hover { background: rgba(255, 255, 255, 0.05); }
-html.theme-light .task-row:hover { background: rgba(0,0,0,0.04); }
+/* .island 永远黑底，light 主题下 hover 高亮改用浅色（白系）才可见 */
+html.theme-light .task-row:hover { background: rgba(255,255,255,0.06); }
 /* 5×5 状态 dot —— 替代原 .task-status pill */
 .task-dot {
   width: 5px;

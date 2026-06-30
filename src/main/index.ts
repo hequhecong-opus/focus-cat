@@ -814,9 +814,9 @@ function buildNotchIdleHtml(
   const alertWidth = Math.min(Math.round(screenW * 0.28), 380);
   const alertHeight = Math.round(notchHeight * 2.8);
   // 任务态 morph 目标尺寸：宽度比 alert 多 ~60px（容纳 P-N + summary + dot 横向布局），
-  // 高度容纳 max 6 行任务（每行 ~44px + 头部 ~30px + padding ~12px ≈ 360px）。
+  // 高度容纳 8 行任务（实测：header 22 + list-padding 8 + 8×66 + 7×1 between-margin + pager 36 ≈ 601，向上对齐 4px = 604）。
   const tasksWidth = Math.min(Math.round(screenW * 0.32), 440);
-  const tasksHeight = 400;
+  const tasksHeight = 604;
 
   return `<!DOCTYPE html>
 <html>
@@ -1231,6 +1231,8 @@ html.theme-light .tasks-pager-btn:hover {
   column-gap: 8px;
   align-items: center;
   padding: 9px 10px;
+  min-height: 48px;
+  box-sizing: border-box;
   border-radius: 10px;
   transition: background 0.18s ease;
 }

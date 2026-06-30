@@ -738,6 +738,21 @@ function createNotchWindow(): void {
   notchWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
     const prefix = level === 2 ? '[NotchConsole:ERROR]' : level === 1 ? '[NotchConsole:WARN]' : '[NotchConsole]';
     console.log(`${prefix} ${message} (line ${line}, ${sourceId})`);
+
+    // [IslandState] 反向通道：前端 setIslandState 推送状态变更，主进程切换 ignoreMouseEvents
+    // —— 任务态 (tasks) 时让 pager 按钮可点；其他态恢复全屏透传防止吃掉桌面点击。
+    // 触发路径覆盖：idle→tasks (false) / tasks→idle (true+forward) /
+    //               tasks→alert (true+forward, alert 不需要点击) / alert→tasks (false, tasksHover 时回流)
+    if (typeof message === 'string' && message.startsWith('[IslandState] ')) {
+      const state = message.slice('[IslandState] '.length).trim();
+      if (notchWindow && !notchWindow.isDestroyed()) {
+        if (state === 'tasks') {
+          notchWindow.setIgnoreMouseEvents(false);
+        } else {
+          notchWindow.setIgnoreMouseEvents(true, { forward: true });
+        }
+      }
+    }
   });
 
   // 页面加载完成后：应用主题 + 注入 Three.js/GSAP（灵宠变身需要，不含 pet3D 渲染器）
@@ -801,7 +816,7 @@ function buildNotchIdleHtml(
   // 任务态 morph 目标尺寸：宽度比 alert 多 ~60px（容纳 P-N + summary + dot 横向布局），
   // 高度容纳 max 6 行任务（每行 ~44px + 头部 ~30px + padding ~12px ≈ 360px）。
   const tasksWidth = Math.min(Math.round(screenW * 0.32), 440);
-  const tasksHeight = 360;
+  const tasksHeight = 400;
 
   return `<!DOCTYPE html>
 <html>
@@ -1157,19 +1172,57 @@ html, body {
   list-style: none;
   margin: 0;
   padding: 2px 4px 6px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  /* 分页改造：不再纵向滚动，改为 8 条/页 + pager 翻页；彻底隐藏滚动条 */
+  overflow: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   flex: 1 1 auto;
   min-height: 0;
 }
-.tasks-list::-webkit-scrollbar { width: 4px; }
-.tasks-list::-webkit-scrollbar-thumb {
-  background: rgba(235,235,245,0.12);
-  border-radius: 2px;
+.tasks-list::-webkit-scrollbar { display: none; }
+/* ===== TASKS PAGER (底部翻页 footer，rows.length<=8 时整行隐藏) ===== */
+.tasks-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  height: 36px;
+  padding: 0 12px;
+  flex-shrink: 0;
 }
-/* .island 永远黑底，light 主题下滚动条改用浅色（白系）才可见 */
-html.theme-light .tasks-list::-webkit-scrollbar-thumb {
+.tasks-pager-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--ios-label-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-family: var(--font-system);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.tasks-pager-btn:hover {
+  background: rgba(255,255,255,0.08);
+  color: var(--ios-label);
+}
+html.theme-light .tasks-pager-btn:hover {
   background: rgba(255,255,255,0.12);
+}
+.tasks-pager-info {
+  font-size: 11px;
+  color: var(--ios-label-3);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  min-width: 32px;
+  text-align: center;
+  font-family: var(--text-mono);
 }
 /* 任务行：dot + 优先级 mono 文字 + 概要堆叠 + 尾部状态 dot 极简排版 */
 .task-row {
@@ -1420,6 +1473,11 @@ html.theme-light .task-running-chip {
       <div class="tasks-empty-title">今日暂无 agent 任务</div>
       <div class="tasks-empty-hint">agentTask 完成后会出现在这里</div>
     </div>
+    <div class="tasks-pager" id="tasksPager" style="display:none;">
+      <button class="tasks-pager-btn" id="tasksPagerPrev" type="button" aria-label="上一页">‹</button>
+      <span class="tasks-pager-info" id="tasksPagerInfo">1 / 1</span>
+      <button class="tasks-pager-btn" id="tasksPagerNext" type="button" aria-label="下一页">›</button>
+    </div>
   </div>
 
 </div>
@@ -1447,6 +1505,9 @@ html.theme-light .task-running-chip {
     if (state === 'tasks') island.classList.add('state-tasks');
     island.setAttribute('data-state', state);
     currentState = state;
+    // 主进程通过 webContents.on('console-message') 拦截 [IslandState] 前缀，
+    // 在 tasks 态切回 setIgnoreMouseEvents(false) 让 pager 按钮可点；其他态恢复 true+forward。
+    console.log('[IslandState] ' + state);
   }
 
   // ===== Public API =====
@@ -1535,8 +1596,18 @@ html.theme-light .task-running-chip {
   var tasksListBody = document.getElementById('tasksListBody');
   var tasksEmpty = document.getElementById('tasksEmpty');
   var tasksCount = document.getElementById('tasksCount');
+  var tasksPager = document.getElementById('tasksPager');
+  var tasksPagerPrev = document.getElementById('tasksPagerPrev');
+  var tasksPagerNext = document.getElementById('tasksPagerNext');
+  var tasksPagerInfo = document.getElementById('tasksPagerInfo');
   var tasksCloseTimer = null;
   var TASKS_CLOSE_DELAY = 300;
+
+  // ===== 分页状态（rows 已倒序） =====
+  // 8 条/页，超出走 pager 翻页；rows.length<=8 时整 footer 隐藏。
+  var allTaskRows = [];
+  var currentTasksPage = 0;
+  var PAGE_SIZE = 8;
 
   function statusClass(status) {
     if (!status) return '';
@@ -1579,8 +1650,17 @@ html.theme-light .task-running-chip {
   //  - 运行中行：summary 行右侧加绿色 pulse chip「● 运行中 1h23m」
   //  - 已完成行：taskId 行右侧加 mono 时长「1h23m」
   //  - header tasksCount：从「13」改为「13 项 · 8h32m」一次性展示数量 + 累计时长
+  //
+  // 分页改造（T_pager_8）：保存 rows 全集到 allTaskRows，currentTasksPage 自动 clamp，
+  // 调 renderTasksPage() 渲染当前页 8 条；rows.length<=8 时整 footer 隐藏，无翻页交互。
   window.setAgentTaskList = function(rows) {
     rows = Array.isArray(rows) ? rows : [];
+    allTaskRows = rows;
+
+    // clamp currentTasksPage 到合法范围（rows 缩短时自动回退）
+    var totalPagesNow = Math.max(1, Math.ceil(allTaskRows.length / PAGE_SIZE));
+    if (currentTasksPage > totalPagesNow - 1) currentTasksPage = totalPagesNow - 1;
+    if (currentTasksPage < 0) currentTasksPage = 0;
 
     // 累计今日总时长（运行中 + 已完成都计入），格式化与 setAgentTaskList 共享 formatDurShort
     var totalMin = 0;
@@ -1598,16 +1678,39 @@ html.theme-light .task-running-chip {
 
     // 驱动 .island.state-tasks 的 has-tasks 类：满态走 --tasks-w/h，空态走 --tasks-empty-w/h
     island.classList.toggle('has-tasks', rows.length > 0);
+    renderTasksPage();
+  };
+
+  // renderTasksPage：基于 allTaskRows + currentTasksPage 切片渲染当前页，
+  // 同步更新 pager 显隐和 info 文字。
+  function renderTasksPage() {
+    var rows = allTaskRows;
+    var totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+
+    // 空态：与原 setAgentTaskList 行为一致 —— 隐藏 list/pager，显示 empty 提示
     if (rows.length === 0) {
       tasksListBody.innerHTML = '';
       tasksListBody.style.display = 'none';
       tasksEmpty.style.display = 'flex';
+      tasksPager.style.display = 'none';
       return;
     }
+
     tasksEmpty.style.display = 'none';
     tasksListBody.style.display = '';
+
+    // 单页（≤8 条）：整 pager footer 隐藏；多页：flex 显示 + 更新 info
+    if (rows.length <= PAGE_SIZE) {
+      tasksPager.style.display = 'none';
+    } else {
+      tasksPager.style.display = 'flex';
+      tasksPagerInfo.textContent = (currentTasksPage + 1) + ' / ' + totalPages;
+    }
+
+    var start = currentTasksPage * PAGE_SIZE;
+    var end = Math.min(start + PAGE_SIZE, rows.length);
     var html = '';
-    for (var i = 0; i < rows.length; i++) {
+    for (var i = start; i < end; i++) {
       var r = rows[i] || {};
       var prio = r.priority || '';
       var stat = r.status || '';
@@ -1638,7 +1741,28 @@ html.theme-light .task-running-chip {
             + '</li>';
     }
     tasksListBody.innerHTML = html;
-  };
+  }
+
+  // 翻页 handler：next / prev / info(等价 next) — 轮换语义
+  // totalPages 在 handler 内基于 allTaskRows 实时计算（避免闭包陈旧值）
+  tasksPagerNext.addEventListener('click', function() {
+    var totalPages = Math.max(1, Math.ceil(allTaskRows.length / PAGE_SIZE));
+    if (totalPages <= 1) return;
+    currentTasksPage = (currentTasksPage + 1) % totalPages;
+    renderTasksPage();
+  });
+  tasksPagerPrev.addEventListener('click', function() {
+    var totalPages = Math.max(1, Math.ceil(allTaskRows.length / PAGE_SIZE));
+    if (totalPages <= 1) return;
+    currentTasksPage = (currentTasksPage - 1 + totalPages) % totalPages;
+    renderTasksPage();
+  });
+  tasksPagerInfo.addEventListener('click', function() {
+    var totalPages = Math.max(1, Math.ceil(allTaskRows.length / PAGE_SIZE));
+    if (totalPages <= 1) return;
+    currentTasksPage = (currentTasksPage + 1) % totalPages;
+    renderTasksPage();
+  });
 
   // ===== Hit-test 状态机：tasksHover 标志 + 进入/退出 =====
   function enterTasks() {

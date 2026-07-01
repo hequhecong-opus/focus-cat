@@ -22,6 +22,19 @@ const QUIET_HOURS_END = 8;
 /**
  * AgentTask 监控器
  * 定期扫描 ~/agentTask/INDEX.md，检测异常任务并向 CatAdvisor 推送事件
+ *
+ * 【索引分层读取协议（v2 归档后）】
+ * ~/agentTask/ 下同时存在：
+ *  - INDEX.md：非终态（运作中/partial/重试中/等待人工决策）+ 近 7 天终态（滚动窗口）
+ *  - INDEX_archive_{YYYYMM}.md：按月归档的历史终态（由 scripts/index_archive.py 生成）
+ *
+ * 读取策略按用途分层，避免"每次都全量拼"：
+ *  - patrol / detectAnomalies：只读 INDEX.md（scanActiveTasks）
+ *      理由：归档规则保证一切非终态都在 INDEX.md；已归档的一定是终态，无需异常检测。
+ *  - getTaskAnalysis / getDailyTaskAnalysis / getTaskSummary：读 INDEX.md + 全部归档（scanAllTasks）
+ *      理由：项目分组统计 / 天级饱和度 / 月报维度需要历史事实。
+ *  - listTodayAgentTasks（agent-task-index.ts，抽屉今日）：只读 INDEX.md
+ *      理由：今日任务不会被归档（cutoff 默认 7 天）。
  */
 export class AgentTaskMonitor {
   private indexPath: string;
@@ -79,9 +92,14 @@ export class AgentTaskMonitor {
     return lastActive;
   }
 
-  /** 执行一轮巡检：扫描 → 检测异常 → 检测状态变更 → 通知 */
+  /** 执行一轮巡检：扫描 → 检测异常 → 检测状态变更 → 通知
+   *
+   * 仅扫描 INDEX.md（scanActiveTasks），不读归档：
+   * 归档文件里全是终态，异常检测（stuck/failed/waiting_decision）对它们无意义；
+   * 且 patrol 是每 60s 高频巡检，读归档会带来无谓 IO。
+   */
   patrol(): void {
-    const tasks = this.scanTasks();
+    const tasks = this.scanActiveTasks();
     const inProgress = tasks.filter(t => t.status === '运作中' || t.status === '重试中');
     console.log(`[AgentTaskMonitor] patrol: ${tasks.length} tasks, ${inProgress.length} in progress`);
 
@@ -105,8 +123,9 @@ export class AgentTaskMonitor {
     }
   }
 
-  /** 扫描 INDEX.md，返回所有任务 */
-  scanTasks(): AgentTaskEntry[] {
+  /** 扫描 INDEX.md，仅返回当前活跃索引里的任务（不含归档）。
+   *  用于异常检测 patrol 与 detectStatusChanges——它们只关心非终态与近期终态。 */
+  scanActiveTasks(): AgentTaskEntry[] {
     if (!fs.existsSync(this.indexPath)) return [];
 
     try {
@@ -116,6 +135,61 @@ export class AgentTaskMonitor {
       console.warn('[AgentTaskMonitor] Failed to read INDEX.md:', error);
       return [];
     }
+  }
+
+  /** 扫描 INDEX.md + 所有 INDEX_archive_*.md，返回合并去重后的全量任务。
+   *  taskId 冲突时以 INDEX.md 中的行为准（active 索引更新更及时）。
+   *
+   *  @param monthFilter 可选：只读匹配的 YYYYMM 归档（周报/月报按需限定范围）。
+   *                     不传则读所有归档。 */
+  scanAllTasks(monthFilter?: Set<string>): AgentTaskEntry[] {
+    const seen = new Set<string>();
+    const merged: AgentTaskEntry[] = [];
+
+    // 1. 先读 INDEX.md（优先级最高）
+    for (const entry of this.scanActiveTasks()) {
+      if (!seen.has(entry.taskId)) {
+        seen.add(entry.taskId);
+        merged.push(entry);
+      }
+    }
+
+    // 2. 读归档：~/agentTask/INDEX_archive_{YYYYMM}.md
+    try {
+      const files = fs.readdirSync(this.taskDir);
+      const archives = files
+        .filter(f => /^INDEX_archive_\d{6}\.md$/.test(f))
+        .sort(); // 按月排序保证稳定
+      for (const file of archives) {
+        if (monthFilter) {
+          const m = file.match(/INDEX_archive_(\d{6})\.md/);
+          if (!m || !monthFilter.has(m[1])) continue;
+        }
+        const archPath = path.join(this.taskDir, file);
+        try {
+          const content = fs.readFileSync(archPath, 'utf-8');
+          const rows = this.parseIndexTable(content);
+          for (const entry of rows) {
+            if (!seen.has(entry.taskId)) {
+              seen.add(entry.taskId);
+              merged.push(entry);
+            }
+          }
+        } catch (err) {
+          console.warn(`[AgentTaskMonitor] Failed to read archive ${file}:`, err);
+        }
+      }
+    } catch (err) {
+      console.warn('[AgentTaskMonitor] readdir agentTask/ failed:', err);
+    }
+
+    return merged;
+  }
+
+  /** 兼容旧接口。历史调用点已切到 scanAllTasks / scanActiveTasks。
+   *  @deprecated 请显式选择 scanActiveTasks（异常检测）或 scanAllTasks（全量分析）。 */
+  scanTasks(): AgentTaskEntry[] {
+    return this.scanAllTasks();
   }
 
   /** 检测异常任务 */
@@ -191,9 +265,10 @@ export class AgentTaskMonitor {
     }
   }
 
-  /** 获取今日任务汇总（供日报和前端使用） */
+  /** 获取今日任务汇总（供日报和前端使用）
+   *  读全量（INDEX.md + 归档），保证已归档的今日任务不会漏统计。 */
   getTaskSummary(): AgentTaskSummary {
-    const tasks = this.scanTasks();
+    const tasks = this.scanAllTasks();
     const todayStr = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
 
     const completedToday = tasks.filter(t =>
@@ -208,7 +283,8 @@ export class AgentTaskMonitor {
 
     const inProgress = tasks.filter(t => t.status === '运作中' || t.status === '重试中').length;
     const waitingDecision = tasks.filter(t => t.status === '等待人工决策').length;
-    const anomalies = this.detectAnomalies(tasks);
+    // anomalies 只对活跃索引里的任务计算——历史归档的失败任务不应作为"当前告警"打扰用户
+    const anomalies = this.detectAnomalies(this.scanActiveTasks());
 
     return {
       totalTasks: tasks.length,
@@ -504,14 +580,34 @@ export class AgentTaskMonitor {
     return isNaN(date.getTime()) ? 0 : date.getTime();
   }
 
+  /** 根据「近 N 天」推算需要读的归档月份集合（YYYYMM）。
+   *  今天 - N 天 到今天，按本地时区跨到几个自然月就返回几个。
+   *  跨月边界额外多包一个上月，防止 endTime 挂在上月末的漏算。 */
+  private buildMonthFilter(days: number): Set<string> {
+    const months = new Set<string>();
+    const now = new Date();
+    // 从 (now - days) 到 now，按天推进收集所属月
+    for (let i = 0; i <= days; i++) {
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      months.add(`${y}${m}`);
+    }
+    return months;
+  }
+
   // ===== 天级别（每日产能饱和度） =====
 
   /**
    * 获取天级别分析（含跨日拆分）
    * @param days 取最近 N 天，默认 14
+   *
+   * 会按 days 反推需要哪些 YYYYMM 的归档（当前月 + 可能跨到的历史月），
+   * 只读涉及范围的归档，避免加载无关月份。
    */
   async getDailyTaskAnalysis(days: number = 14): Promise<DailyTaskAnalysis> {
-    const tasks = this.scanTasks();
+    const monthFilter = this.buildMonthFilter(days);
+    const tasks = this.scanAllTasks(monthFilter);
 
     // 复用主分析的 LLM 归类（带缓存 + in-flight 去重），保证项目名/emoji 一致
     const classifications = await this.getClassifications(tasks);

@@ -217,14 +217,15 @@ export class Collector {
       console.log(`[Collector] Screenshot skipped: ${payload.reason}`);
     });
 
-    // FridayBridge: 监听心流状态变化并转发
-    if (this.fridayBridge) {
-      this.flowMachine.on('stateChange', (change) => {
-        const workspaceDir = process.cwd();
-        const event = this.fridayBridge!.buildFlowStateChangeEvent(change, workspaceDir);
-        this.fridayBridge!.publishEvent(event);
-      });
-    }
+    // TODO: 用户要求暂停心流事件推送给 friday (2026-07-01)
+    // // FridayBridge: 监听心流状态变化并转发
+    // if (this.fridayBridge) {
+    //   this.flowMachine.on('stateChange', (change) => {
+    //     const workspaceDir = process.cwd();
+    //     const event = this.fridayBridge!.buildFlowStateChangeEvent(change, workspaceDir);
+    //     this.fridayBridge!.publishEvent(event);
+    //   });
+    // }
   }
 
   // ===== 截屏理解事件 =====

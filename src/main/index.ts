@@ -845,7 +845,7 @@ function buildNotchIdleHtml(
   --tasks-h: ${tasksHeight}px;
   /* 任务态空态尺寸：rows.length===0 时的提示胶囊（黑框 morph 到此） */
   --tasks-empty-w: 280px;
-  --tasks-empty-h: 96px;
+  --tasks-empty-h: 120px;
   /* iOS Dynamic Island spring 调性（capsule morph 专用） */
   --ease-island: cubic-bezier(0.32, 0.72, 0, 1);
   /* iOS dark system colors（去霓虹） */

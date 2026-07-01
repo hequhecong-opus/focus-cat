@@ -180,13 +180,15 @@ function ensureGateSchema(): void {
   }
 }
 
-function logGateDecision(o: { reason: string; hint?: string; decision: GateDecision; decidedInMs?: number }): void {
+function logGateDecision(o: { reason: string; hint?: string; decision: GateDecision; decidedInMs?: number }): boolean {
   try {
     getDatabase()
       .prepare('INSERT INTO friday_screenshot_gate_log (reason, hint, decision, decided_in_ms) VALUES (?, ?, ?, ?)')
       .run(o.reason, o.hint ?? null, o.decision, o.decidedInMs ?? null);
+    return true;
   } catch (e) {
     console.error('[FridayNotifyServer] gate audit insert failed:', e instanceof Error ? e.message : String(e));
+    return false;
   }
 }
 
@@ -199,7 +201,7 @@ function countGrantedHour(): number {
     return row?.c ?? 0;
   } catch (e) {
     console.error('[FridayNotifyServer] gate count(hour) failed:', e instanceof Error ? e.message : String(e));
-    return 0;
+    return Number.MAX_SAFE_INTEGER; // fail-closed：DB 异常时视为已达上限 → Gate1 触发 429
   }
 }
 
@@ -212,7 +214,7 @@ function countGrantedDay(): number {
     return row?.c ?? 0;
   } catch (e) {
     console.error('[FridayNotifyServer] gate count(day) failed:', e instanceof Error ? e.message : String(e));
-    return 0;
+    return Number.MAX_SAFE_INTEGER; // fail-closed：DB 异常时视为已达上限 → Gate1 触发 429
   }
 }
 
@@ -257,10 +259,15 @@ function handleScreenshotTakeNow(
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     const hint = typeof body.hint === 'string' && body.hint.trim() ? body.hint.trim() : undefined;
 
-    // Gate 0：reason 必填（不弹通知，直接 400）
+    // Gate 0：reason 必填 + 最小长度 5（与 friday tool isMinLength(5) 对齐；不弹通知，直接 400）
     if (reason.length === 0) {
       logGateDecision({ reason: '', hint, decision: 'bad_request', decidedInMs: 0 });
       send(400, { ok: false, gate: 'bad_request', reason: 'reason_required' });
+      return;
+    }
+    if (reason.length < 5) {
+      logGateDecision({ reason, hint, decision: 'bad_request', decidedInMs: 0 });
+      send(400, { ok: false, gate: 'bad_request', reason: 'reason_too_short', minLength: 5 });
       return;
     }
 
@@ -288,32 +295,49 @@ function handleScreenshotTakeNow(
         logGateDecision({ reason, hint, decision: 'denied', decidedInMs });
         send(403, { ok: false, gate: 'denied', reason: 'user_denied', decidedInMs });
         return;
-      }
-      if (decision === 'timeout') {
+      } else if (decision === 'timeout') {
         logGateDecision({ reason, hint, decision: 'timeout', decidedInMs });
         send(408, { ok: false, gate: 'timeout', reason: 'user_no_response_in_20s', decidedInMs });
         return;
-      }
-
-      // decision === 'granted'
-      // Gate 3：审计 granted（capture 前写，保证批准必留痕；capture 失败仍是 granted 审计 + 500 响应）
-      logGateDecision({ reason, hint, decision: 'granted', decidedInMs });
-      try {
-        const captured = await screenshotService.captureAndAnalyze({ trigger: 'friday-manual', hint, reason });
-        if (!captured.insight) {
-          send(500, { ok: false, gate: 'error', error: 'capture_or_vlm_failed' });
+      } else if (decision === 'granted') {
+        // Gate 1 re-check（close TOCTOU：审批 20s 异步窗口内可能已有并发 granted 落库；
+        // 此处与下方 logGateDecision 同步连续执行无 await，better-sqlite3 run() 同步 → check→write 不可 interleaved）
+        if (countGrantedHour() >= HOUR_GRANT_CAP) {
+          logGateDecision({ reason, hint, decision: 'rate_limited', decidedInMs });
+          send(429, { ok: false, gate: 'rate_limited', reason: 'hour_cap_6', resetAt: resetAtIso(3600) });
           return;
         }
-        send(200, {
-          ok: true,
-          gate: 'granted',
-          insight: captured.insight,
-          screenshotPath: captured.screenshotPath,
-          timestamp: new Date().toISOString(),
-          decidedInMs,
-        });
-      } catch (e) {
-        send(500, { ok: false, gate: 'error', error: e instanceof Error ? e.message : String(e) });
+        if (countGrantedDay() >= DAY_GRANT_CAP) {
+          logGateDecision({ reason, hint, decision: 'rate_limited', decidedInMs });
+          send(429, { ok: false, gate: 'rate_limited', reason: 'day_cap_30', resetAt: resetAtIso(86400) });
+          return;
+        }
+        // Gate 3：审计 granted（capture 前写；写失败则 500 不 capture，保证"无审计不截屏"）
+        const audited = logGateDecision({ reason, hint, decision: 'granted', decidedInMs });
+        if (!audited) {
+          send(500, { ok: false, gate: 'error', error: 'audit_write_failed' });
+          return;
+        }
+        try {
+          const captured = await screenshotService.captureAndAnalyze({ trigger: 'friday-manual', hint, reason });
+          if (!captured.insight) {
+            send(500, { ok: false, gate: 'error', error: 'capture_or_vlm_failed' });
+            return;
+          }
+          send(200, {
+            ok: true,
+            gate: 'granted',
+            insight: captured.insight,
+            screenshotPath: captured.screenshotPath,
+            timestamp: new Date().toISOString(),
+            decidedInMs,
+          });
+        } catch (e) {
+          send(500, { ok: false, gate: 'error', error: e instanceof Error ? e.message : String(e) });
+        }
+      } else {
+        // 非预期 decision 值——防御性 500（绝不进入 capture）
+        send(500, { ok: false, gate: 'error', error: `unexpected_approval_result: ${String(decision)}` });
       }
     }).catch((e) => {
       // requestApproval 不应 reject（dialog 不会 reject）；纯防御，此时未写 granted 审计。

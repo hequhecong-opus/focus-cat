@@ -127,11 +127,11 @@ export class ScreenshotService extends EventEmitter {
     }
     this.deleteFile(rawPath);
 
-    // 阶段 3：VLM 分析（带可选 hint；失败返 insight=null，不抛——gate 侧返 500）
+    // 阶段 3：VLM 分析（friday-manual 单次不重试 + 15s 超时；失败返 insight=null 不抛——gate 侧返 500。
+    //   压缩文件保留以履行 screenshotPath 契约字段，由 cleanupOldScreenshots 按 RETENTION_DAYS 清理）
     try {
       const base64Image = fs.readFileSync(compressedPath).toString('base64');
-      const insight = await this.analyzeWithFriday(base64Image, opts.hint);
-      this.deleteFile(compressedPath);
+      const insight = await this.analyzeWithFriday(base64Image, opts.hint, { maxAttempts: 1, timeoutMs: 15_000 });
       if (insight) {
         insertScreenshotInsight(insight);
         this.latestInsight = insight;
@@ -263,7 +263,14 @@ export class ScreenshotService extends EventEmitter {
   }
 
   /** 迁移路径（P1-T1）：截屏 VLM 走 friday C3 /api/inference/vlm-analyze。失败抛错由 analyzeScreenshot catch 吞（与本地 VLM 一致）。 */
-  private async analyzeWithFriday(base64Image: string, hint?: string): Promise<ScreenshotInsight> {
+  private async analyzeWithFriday(
+    base64Image: string,
+    hint?: string,
+    opts?: { maxAttempts?: number; timeoutMs?: number },
+  ): Promise<ScreenshotInsight> {
+    // 重试次数 / 单次超时：定时调度默认 2 次 × 20s；friday-manual 单次 × 15s（用户审批后不再久等）
+    const maxAttempts = opts?.maxAttempts ?? 2;
+    const timeoutMs = opts?.timeoutMs ?? 20_000;
     // URL 优先取环境变量，默认 localhost:8090（内联读取，避免从 ai-service 导入造成循环依赖）
     const url = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
     const recentInsights = this.recentInsights.slice(-5).map((i) => ({
@@ -278,15 +285,15 @@ export class ScreenshotService extends EventEmitter {
       ...(hint ? { hint } : {}),
     });
 
-    // 单次重试：friday 短暂抖动时给一次机会；同样的 20s 超时，不做指数退避
+    // 重试：friday 短暂抖动时给机会（定时调度默认 2 次；friday-manual 单次不重试）；同样的超时，不做指数退避
     let lastError: unknown = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         const res = await fetch(`${url}/api/inference/vlm-analyze`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: payload,
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) throw new Error(`friday vlm HTTP ${res.status}`);
         const body = (await res.json()) as {

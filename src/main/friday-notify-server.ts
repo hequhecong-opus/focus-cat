@@ -15,6 +15,8 @@
 
 import http from 'http';
 import { CatAlert } from '../shared/types';
+import type { ScreenshotService } from './screenshot-service';
+import { getDatabase } from './database';
 
 /** friday 调用时的请求体 */
 interface NotifyRequestBody {
@@ -65,6 +67,17 @@ export interface FridayNotifyServerOptions {
   /** 监听端口，默认 8091 */
   port?: number;
   /**
+   * Friday 主动补屏用的截屏服务（granted 后调 captureAndAnalyze 立即截屏 + VLM 分析）。
+   * 未注入则 /api/screenshot/take-now 返 500（路由仍存在但不工作）。
+   */
+  screenshotService?: ScreenshotService;
+  /**
+   * 人工审批 UI 回调（Gate 2）：弹 modal 让用户点"允许/拒绝"。
+   * 返回 'granted'/'denied'；20s 无响应由本模块 Promise.race 兜底为 'timeout'（→ 408）。
+   * 实现须强制 default-deny（defaultId/cancelId=拒绝）。
+   */
+  requestApproval?: (reason: string, hint?: string) => Promise<ApprovalResult>;
+  /**
    * 收到合法请求后注入的回调（通常是 持久化 + showCatNotification）。
    * 返回 { id, stored } 会写入响应体，供 friday 判重；返回 void 则不回写。
    */
@@ -114,12 +127,218 @@ function readJsonBody(req: http.IncomingMessage, res: http.ServerResponse, done:
   });
 }
 
+// ──────────────────────────────────────────────────────────────────────────
+// Friday 主动补屏：人工审批 gate（v2，破除"LLM 自主截屏"的 stalkerware 形状）
+//
+// friday 信息维度不足时可 POST /api/screenshot/take-now 申请立即截屏 + VLM 分析。
+// 每次调用必经 4 道 gate：
+//   Gate 0  reason 必填（缺失/空 → 400，不弹通知）
+//   Gate 1  频率上限熔断（过去 1h granted ≥ 6 或 24h granted ≥ 30 → 429）
+//           限流对象是"批准"而非"请求"：拒绝/超时不计配额，鼓励放心拒绝
+//   Gate 2  人工审批 UI（index.ts 注入 requestApproval，modal default-deny，
+//           20s 无响应由本模块 Promise.race 兜底为 timeout → 408）
+//   Gate 3  审计日志（每次请求写 friday_screenshot_gate_log，5 种 decision）
+// granted 后才调 screenshotService.captureAndAnalyze 拿 insight 返回。
+// ──────────────────────────────────────────────────────────────────────────
+
+/** 补屏请求体 */
+interface ScreenshotRequestBody {
+  /** 为什么需要补屏（必填，会显示给用户看） */
+  reason: string;
+  /** VLM prompt 前缀（可选） */
+  hint?: string;
+}
+
+/** 人工审批回调返回值（20s 超时由本模块 race 兜底为 'timeout'，不在此类型内） */
+export type ApprovalResult = 'granted' | 'denied';
+
+/** audit decision（与 friday_screenshot_gate_log.decision CHECK 约束对齐） */
+type GateDecision = 'granted' | 'denied' | 'timeout' | 'rate_limited' | 'bad_request';
+
+/** 小时 / 天 granted 配额（硬约束，不可弱化） */
+const HOUR_GRANT_CAP = 6;
+const DAY_GRANT_CAP = 30;
+/** 人工审批超时：20s 无响应默认拒绝 */
+const APPROVAL_TIMEOUT_MS = 20_000;
+
+/** 幂等建表 + 索引（启动时 exec，重复执行无副作用） */
+const GATE_DDL = `CREATE TABLE IF NOT EXISTS friday_screenshot_gate_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reason TEXT NOT NULL,
+  hint TEXT,
+  decision TEXT NOT NULL CHECK(decision IN ('granted','denied','timeout','rate_limited','bad_request')),
+  decided_in_ms INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_frsct_gate_log_decision_created ON friday_screenshot_gate_log(decision, created_at);`;
+
+function ensureGateSchema(): void {
+  try {
+    getDatabase().exec(GATE_DDL);
+  } catch (e) {
+    console.error('[FridayNotifyServer] gate schema init failed:', e instanceof Error ? e.message : String(e));
+  }
+}
+
+function logGateDecision(o: { reason: string; hint?: string; decision: GateDecision; decidedInMs?: number }): void {
+  try {
+    getDatabase()
+      .prepare('INSERT INTO friday_screenshot_gate_log (reason, hint, decision, decided_in_ms) VALUES (?, ?, ?, ?)')
+      .run(o.reason, o.hint ?? null, o.decision, o.decidedInMs ?? null);
+  } catch (e) {
+    console.error('[FridayNotifyServer] gate audit insert failed:', e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** 过去 1 小时 granted 次数 */
+function countGrantedHour(): number {
+  try {
+    const row = getDatabase()
+      .prepare("SELECT COUNT(*) AS c FROM friday_screenshot_gate_log WHERE decision='granted' AND created_at >= datetime('now','localtime','-1 hour')")
+      .get() as { c: number } | undefined;
+    return row?.c ?? 0;
+  } catch (e) {
+    console.error('[FridayNotifyServer] gate count(hour) failed:', e instanceof Error ? e.message : String(e));
+    return 0;
+  }
+}
+
+/** 过去 24 小时 granted 次数 */
+function countGrantedDay(): number {
+  try {
+    const row = getDatabase()
+      .prepare("SELECT COUNT(*) AS c FROM friday_screenshot_gate_log WHERE decision='granted' AND created_at >= datetime('now','localtime','-1 day')")
+      .get() as { c: number } | undefined;
+    return row?.c ?? 0;
+  } catch (e) {
+    console.error('[FridayNotifyServer] gate count(day) failed:', e instanceof Error ? e.message : String(e));
+    return 0;
+  }
+}
+
+/** 429 响应的 resetAt（窗口末尾 ISO 近似值） */
+function resetAtIso(withinSeconds: number): string {
+  return new Date(Date.now() + withinSeconds * 1000).toISOString();
+}
+
+/**
+ * POST /api/screenshot/take-now 处理：4 道 gate + granted 后 captureAndAnalyze。
+ * 路由在 createFridayNotifyServer 的 createServer 回调里分发到此。
+ */
+function handleScreenshotTakeNow(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  opts: FridayNotifyServerOptions,
+): void {
+  const screenshotService = opts.screenshotService;
+  const requestApproval = opts.requestApproval;
+
+  // 单点响应守卫：保证只写一次（防 race / catch 双写）
+  let responded = false;
+  const send = (status: number, body: unknown): void => {
+    if (responded) return;
+    responded = true;
+    try {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    } catch (_) {
+      // 客户端已断开，忽略写错
+    }
+  };
+
+  // 路由存在但 gate 未配置 → 500（不弱化为静默通过）
+  if (!screenshotService || !requestApproval) {
+    send(500, { ok: false, gate: 'error', error: 'screenshot_gate_not_configured' });
+    return;
+  }
+
+  readJsonBody(req, res, (parsed) => {
+    const body = parsed as unknown as ScreenshotRequestBody;
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const hint = typeof body.hint === 'string' && body.hint.trim() ? body.hint.trim() : undefined;
+
+    // Gate 0：reason 必填（不弹通知，直接 400）
+    if (reason.length === 0) {
+      logGateDecision({ reason: '', hint, decision: 'bad_request', decidedInMs: 0 });
+      send(400, { ok: false, gate: 'bad_request', reason: 'reason_required' });
+      return;
+    }
+
+    // Gate 1：频率上限熔断（只数 granted；拒绝/超时不计配额）
+    if (countGrantedHour() >= HOUR_GRANT_CAP) {
+      logGateDecision({ reason, hint, decision: 'rate_limited', decidedInMs: 0 });
+      send(429, { ok: false, gate: 'rate_limited', reason: 'hour_cap_6', resetAt: resetAtIso(3600) });
+      return;
+    }
+    if (countGrantedDay() >= DAY_GRANT_CAP) {
+      logGateDecision({ reason, hint, decision: 'rate_limited', decidedInMs: 0 });
+      send(429, { ok: false, gate: 'rate_limited', reason: 'day_cap_30', resetAt: resetAtIso(86400) });
+      return;
+    }
+
+    // Gate 2：人工审批（20s 超时默认拒绝）
+    const t0 = Date.now();
+    Promise.race<ApprovalResult | 'timeout'>([
+      requestApproval(reason, hint),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), APPROVAL_TIMEOUT_MS)),
+    ]).then(async (decision) => {
+      const decidedInMs = Date.now() - t0;
+
+      if (decision === 'denied') {
+        logGateDecision({ reason, hint, decision: 'denied', decidedInMs });
+        send(403, { ok: false, gate: 'denied', reason: 'user_denied', decidedInMs });
+        return;
+      }
+      if (decision === 'timeout') {
+        logGateDecision({ reason, hint, decision: 'timeout', decidedInMs });
+        send(408, { ok: false, gate: 'timeout', reason: 'user_no_response_in_20s', decidedInMs });
+        return;
+      }
+
+      // decision === 'granted'
+      // Gate 3：审计 granted（capture 前写，保证批准必留痕；capture 失败仍是 granted 审计 + 500 响应）
+      logGateDecision({ reason, hint, decision: 'granted', decidedInMs });
+      try {
+        const captured = await screenshotService.captureAndAnalyze({ trigger: 'friday-manual', hint, reason });
+        if (!captured.insight) {
+          send(500, { ok: false, gate: 'error', error: 'capture_or_vlm_failed' });
+          return;
+        }
+        send(200, {
+          ok: true,
+          gate: 'granted',
+          insight: captured.insight,
+          screenshotPath: captured.screenshotPath,
+          timestamp: new Date().toISOString(),
+          decidedInMs,
+        });
+      } catch (e) {
+        send(500, { ok: false, gate: 'error', error: e instanceof Error ? e.message : String(e) });
+      }
+    }).catch((e) => {
+      // requestApproval 不应 reject（dialog 不会 reject）；纯防御，此时未写 granted 审计。
+      send(500, { ok: false, gate: 'error', error: e instanceof Error ? e.message : String(e) });
+    });
+  });
+}
+
 export function createFridayNotifyServer(opts: FridayNotifyServerOptions): http.Server {
+  ensureGateSchema();
   const { onNotify, onError: onErr } = opts;
   const port = opts.port ?? 8091;
 
   const server = http.createServer((req, res) => {
-    if (req.method !== 'POST' || req.url !== '/api/cat-notify') {
+    if (req.method !== 'POST') {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'not found' }));
+      return;
+    }
+    if (req.url === '/api/screenshot/take-now') {
+      // Friday 主动补屏：4 道 gate + 人工审批（详见 handleScreenshotTakeNow）
+      handleScreenshotTakeNow(req, res, opts);
+      return;
+    }
+    if (req.url !== '/api/cat-notify') {
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'not found' }));
       return;

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, screen, globalShortcut, ipcMain, nativeTheme } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, screen, globalShortcut, ipcMain, nativeTheme, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { Collector } from './collector';
@@ -221,6 +221,22 @@ app.whenReady().then(async () => {
     port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
     onNotify: handleFridayNotification,
     onError: (err) => console.error('[FridayNotifyServer] listen/runtime error:', err.message),
+    // Friday 主动补屏 gate（v2）：granted 后用此 screenshotService 立即截屏 + VLM
+    screenshotService: collector!.getScreenshotService(),
+    // Gate 2 人工审批：modal 对话框，强制 default-deny（defaultId/cancelId=1=拒绝）
+    // 20s 超时由 friday-notify-server 的 Promise.race 兜底为 timeout（→ 408）
+    requestApproval: async (reason: string, hint?: string) => {
+      const result = await dialog.showMessageBox({
+        type: 'question',
+        title: 'Friday 申请截屏',
+        message: reason,
+        detail: hint || 'friday 希望立即截屏以补充上下文（你随时可以拒绝）',
+        buttons: ['允许', '拒绝'],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      return result.response === 0 ? 'granted' : 'denied';
+    },
   });
 
   // 设置猫咪提示处理

@@ -104,7 +104,7 @@ export function parseTodayFromContent(
     if (startMs > 0) {
       const endMs = running ? now : (parseTimeToMs(endTime) || startMs);
       const diff = endMs - startMs;
-      durationMinutes = diff > 0 ? Math.floor(diff / 60000) : 0;
+      durationMinutes = diff > 0 ? Math.max(1, Math.ceil(diff / 60000)) : 0;
     }
 
     rows.push({

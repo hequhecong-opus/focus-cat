@@ -814,9 +814,8 @@ function buildNotchIdleHtml(
   const alertWidth = Math.min(Math.round(screenW * 0.28), 380);
   const alertHeight = Math.round(notchHeight * 2.8);
   // 任务态 morph 目标尺寸：宽度比 alert 多 ~60px（容纳 P-N + summary + dot 横向布局），
-  // 高度容纳 8 行任务（实测：header 22 + list-padding 8 + 8×66 + 7×1 between-margin + pager 36 ≈ 601，向上对齐 4px = 604）。
+  // 高度由 JS renderTasksPage() 按当前页实际条目数动态计算并注入 island.style --tasks-h。
   const tasksWidth = Math.min(Math.round(screenW * 0.32), 440);
-  const tasksHeight = 604;
 
   return `<!DOCTYPE html>
 <html>
@@ -842,7 +841,7 @@ function buildNotchIdleHtml(
   --alert-w: ${alertWidth}px;
   --alert-h: ${alertHeight}px;
   --tasks-w: ${tasksWidth}px;
-  --tasks-h: ${tasksHeight}px;
+  --tasks-h: 120px;
   /* 任务态空态尺寸：rows.length===0 时的提示胶囊（黑框 morph 到此） */
   --tasks-empty-w: 280px;
   --tasks-empty-h: 120px;
@@ -1711,6 +1710,13 @@ html.theme-light .task-running-chip {
 
     var start = currentTasksPage * PAGE_SIZE;
     var end = Math.min(start + PAGE_SIZE, rows.length);
+
+    // 动态计算满态高度：按当前页实际条目数自适应，不满 8 条时缩短
+    var pageItems = end - start;
+    var HEADER_H = 22, LIST_PAD = 8, ROW_H = 66, ROW_GAP = 1, PAGER_H = 36;
+    var dynamicH = HEADER_H + LIST_PAD + pageItems * ROW_H + Math.max(0, pageItems - 1) * ROW_GAP + (totalPages > 1 ? PAGER_H : 0);
+    island.style.setProperty('--tasks-h', dynamicH + 'px');
+
     var html = '';
     for (var i = start; i < end; i++) {
       var r = rows[i] || {};

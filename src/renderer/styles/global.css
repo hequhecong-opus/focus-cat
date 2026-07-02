@@ -2514,3 +2514,197 @@ ul.about-privacy li {
 .notif-display-count {
   opacity: 0.7;
 }
+
+/* ─── Friday Monitor Panel ─── */
+.friday-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--fc-space-4);
+}
+.friday-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 140px;
+}
+.friday-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.friday-card-title {
+  font-weight: var(--fc-weight-medium);
+  font-size: var(--fc-text-sm);
+  color: var(--fc-text-primary);
+  letter-spacing: -0.01em;
+}
+.friday-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fc-text-xs);
+  color: var(--fc-text-tertiary);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fc-bg-surface-alt, rgba(120,120,120,0.08));
+}
+.friday-dot-glyph {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.friday-dot-ok { color: #4a9e60; }
+.friday-dot-bad { color: #d9534f; }
+
+.friday-kv {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+}
+.friday-kv-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.friday-kv-k {
+  font-size: var(--fc-text-xs);
+  color: var(--fc-text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.friday-kv-v {
+  font-size: var(--fc-text-sm);
+  color: var(--fc-text-primary);
+  font-family: var(--fc-font-mono);
+  word-break: break-all;
+}
+.friday-subhead {
+  font-size: var(--fc-text-xs);
+  color: var(--fc-text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-top: 4px;
+}
+.friday-hint {
+  font-size: var(--fc-text-xs);
+  color: var(--fc-text-tertiary);
+  font-family: var(--fc-font-mono);
+  opacity: 0.7;
+  word-break: break-all;
+}
+.friday-empty {
+  font-size: var(--fc-text-xs);
+  color: var(--fc-text-tertiary);
+  opacity: 0.5;
+  padding: 4px 0;
+}
+.friday-err {
+  color: var(--fc-danger, #d9534f);
+  font-size: var(--fc-text-xs);
+  font-family: var(--fc-font-mono);
+  word-break: break-all;
+}
+
+.friday-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.friday-skill-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  background: var(--fc-bg-surface-alt, rgba(120,120,120,0.05));
+  border-radius: 6px;
+}
+.friday-skill-name {
+  font-size: var(--fc-text-sm);
+  color: var(--fc-text-primary);
+  font-weight: var(--fc-weight-medium);
+}
+.friday-skill-meta {
+  font-size: var(--fc-text-xs);
+  color: var(--fc-text-tertiary);
+  font-family: var(--fc-font-mono);
+}
+.friday-skill-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.friday-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(74, 158, 255, 0.12);
+  color: #4a9eff;
+}
+.friday-tag-more {
+  background: rgba(120,120,120,0.15);
+  color: var(--fc-text-tertiary);
+}
+
+.friday-notif-list, .friday-err-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.friday-notif-row {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  font-size: var(--fc-text-xs);
+  padding: 3px 0;
+  border-bottom: 1px solid var(--fc-border-subtle);
+}
+.friday-notif-row:last-child { border-bottom: none; }
+.friday-notif-time {
+  font-family: var(--fc-font-mono);
+  color: var(--fc-text-tertiary);
+  flex: 0 0 auto;
+}
+.friday-notif-body {
+  color: var(--fc-text-primary);
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.friday-lv {
+  flex: 0 0 auto;
+  font-family: var(--fc-font-mono);
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  color: white;
+}
+.friday-lv-1 { background: #8a8a8a; }
+.friday-lv-2 { background: #4a9eff; }
+.friday-lv-3 { background: #ff9f40; }
+.friday-lv-4 { background: #ff4d4f; }
+
+.friday-err-row {
+  display: flex;
+  gap: 6px;
+  font-size: var(--fc-text-xs);
+  padding: 3px 0;
+  font-family: var(--fc-font-mono);
+  color: var(--fc-danger, #d9534f);
+  word-break: break-all;
+}
+.friday-err-ts {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+.friday-err-line {
+  flex: 1 1 auto;
+}
+

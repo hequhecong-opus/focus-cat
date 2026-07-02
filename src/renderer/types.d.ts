@@ -1,4 +1,4 @@
-import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, TimelineDistribution, DailyTaskAnalysis, NotificationRecord, ThemePreference, AgentTaskTodayRow } from '../shared/types';
+import { DailyReport, FlowState, AgentTaskSummary, AgentTaskAnalysis, TimelineDistribution, DailyTaskAnalysis, NotificationRecord, ThemePreference, AgentTaskTodayRow, FridayMonitorSnapshot } from '../shared/types';
 
 interface FocusSessionState {
   status: 'idle' | 'active' | 'paused' | 'break' | 'completed';
@@ -62,6 +62,8 @@ interface FocusCatApi {
   markAllNotificationsRead?: () => Promise<{ updated: number }>;
   clearNotifications?: (onlyRead?: boolean) => Promise<{ deleted: number }>;
   onUnreadUpdated?: (callback: (count: number) => void) => (() => void) | undefined;
+  // Friday 监控面板：六大维度只读快照
+  getFridayMonitorSnapshot?: () => Promise<FridayMonitorSnapshot>;
 }
 
 declare global {

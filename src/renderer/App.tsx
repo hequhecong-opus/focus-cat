@@ -4,10 +4,11 @@ import { ReviewPage } from './pages/ReviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { FridayMonitorPage } from './pages/FridayMonitorPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles/global.css';
 
-type Page = 'setup' | 'focus' | 'notifications' | 'review' | 'settings';
+type Page = 'setup' | 'focus' | 'notifications' | 'review' | 'friday' | 'settings';
 type ReviewTabHint = 'overview' | 'timeline' | 'heatmap' | 'agent-tasks' | undefined;
 
 // G-02 fix: 侧边栏图标统一为 emoji 系（之前 ◉ ◫ ⚙ 字符 + 🐱 emoji 三种系统并存），
@@ -16,6 +17,7 @@ const MAIN_NAV: Array<{ id: Page; icon: string; label: string }> = [
   { id: 'focus', icon: '🎯', label: '当下' },
   { id: 'notifications', icon: '✉️', label: '消息' },
   { id: 'review', icon: '📊', label: '回顾' },
+  { id: 'friday', icon: '🛰️', label: 'Friday' },
 ];
 
 const BOTTOM_NAV: Array<{ id: Page; icon: string; label: string }> = [
@@ -115,6 +117,7 @@ export function App() {
           {currentPage === 'focus' && <FocusPanelPage />}
           {currentPage === 'notifications' && <NotificationsPage />}
           {currentPage === 'review' && <ReviewPage initialTab={reviewTabHint} />}
+          {currentPage === 'friday' && <FridayMonitorPage />}
           {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('focus')} />}
         </ErrorBoundary>
       </main>

@@ -107,4 +107,7 @@ contextBridge.exposeInMainWorld('focusCatApi', {
     ipcRenderer.on('notifications:unread-updated', handler);
     return () => { ipcRenderer.removeListener('notifications:unread-updated', handler); };
   },
+
+  // ===== Friday 监控面板：六大维度快照 =====
+  getFridayMonitorSnapshot: () => ipcRenderer.invoke('friday-monitor:snapshot'),
 });

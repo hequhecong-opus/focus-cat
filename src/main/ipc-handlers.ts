@@ -6,6 +6,7 @@ import { Collector } from './collector';
 import { ReportScheduler } from './report-scheduler';
 import { FocusSession } from './focus-session';
 import { listTodayAgentTasks } from './agent-task-index';
+import { getFridayMonitorSnapshot } from './friday-monitor';
 
 // FocusSession 单例句柄（registerIpcHandlers 内创建），供 before-quit 调 dispose 清理 timer/listener
 let focusSessionInstance: FocusSession | null = null;
@@ -235,6 +236,19 @@ export function registerIpcHandlers(collector: Collector, reportScheduler: Repor
   // 文件缺失/格式破损 → 返回 [] + console.warn（不抛），UI 走空态。
   ipcMain.handle('agentTask:listToday', async () => {
     return listTodayAgentTasks();
+  });
+
+  // ===== Friday 后台监控面板（六大维度快照） =====
+  // 只读聚合 friday 常驻服务的运行状态：Health / Skill / Notify / Memory / Perf / Error
+  // 数据源：友端口探测 / ~/.friday/workspace/ 文件 / focuscat.db friday_notifications / /tmp/friday.log
+  // 不改 friday 端任何代码/数据。
+  ipcMain.handle('friday-monitor:snapshot', async () => {
+    try {
+      return await getFridayMonitorSnapshot();
+    } catch (e) {
+      console.warn('[FridayMonitor] snapshot failed:', e instanceof Error ? e.message : String(e));
+      throw e;
+    }
   });
 }
 

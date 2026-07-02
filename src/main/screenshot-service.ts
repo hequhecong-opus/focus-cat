@@ -5,6 +5,11 @@ import sharp from 'sharp';
 import { EventEmitter } from 'events';
 import { ScreenshotInsight } from '../shared/types';
 import { insertScreenshotInsight } from './database';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+/** promisified execFile —— captureAndAnalyze 用 screencapture CLI 立即取一帧 */
+const execFileAsync = promisify(execFile);
 
 /** 截屏保存到用户目录下的 cat_screenshot（Swift Helper 负责截屏，Node.js 负责压缩+分析） */
 const SCREENSHOT_DIR = path.join(os.homedir(), 'cat_screenshot');
@@ -82,6 +87,66 @@ export class ScreenshotService extends EventEmitter {
   stop(): void {
     // 截屏定时器在 Swift Helper 侧，这里只需让在飞的 VLM 分析尽快 bail
     this.stopped = true;
+  }
+
+  /**
+   * 立即截屏 + VLM 分析（friday 人工审批通过后调用）。
+   *
+   * 与 30s 定时调度独立：用 `screencapture` CLI 立即取一帧（不走 Swift Helper 定时通道），
+   * sharp 压缩后复用 analyzeWithFriday 走 friday :8090 /api/inference/vlm-analyze。
+   * 不入定时调度队列、中间文件用完即删；成功时同样更新 latestInsight / recentInsights / emit('insight')。
+   * 返回 { insight, screenshotPath }；VLM 失败时 insight=null（gate 侧据此返 500）。
+   */
+  async captureAndAnalyze(opts: { trigger?: string; hint?: string; reason?: string } = {}): Promise<{ insight: ScreenshotInsight | null; screenshotPath: string }> {
+    if (this.stopped) return { insight: null, screenshotPath: '' };
+    const ts = Date.now();
+    const rawPath = path.join(SCREENSHOT_DIR, `manual_${ts}.png`);
+    const compressedPath = path.join(SCREENSHOT_DIR, `compressed_manual_${ts}.jpg`);
+
+    // 阶段 1：screencapture CLI 立即取一帧（focus-cat 已有屏幕录制 TCC 权限，子进程继承）
+    try {
+      await execFileAsync('screencapture', ['-x', rawPath]);
+      if (!fs.existsSync(rawPath)) {
+        return { insight: null, screenshotPath: rawPath };
+      }
+    } catch (e) {
+      console.error('[ScreenshotService] manual screencapture failed:', e instanceof Error ? e.message : String(e));
+      return { insight: null, screenshotPath: rawPath };
+    }
+
+    // 阶段 2：压缩（与定时调度同参数：1280x720 jpeg 80）
+    try {
+      await sharp(rawPath)
+        .resize(1280, 720, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80 })
+        .toFile(compressedPath);
+    } catch (e) {
+      console.error('[ScreenshotService] manual compress failed:', e instanceof Error ? e.message : String(e));
+      this.deleteFile(rawPath);
+      return { insight: null, screenshotPath: compressedPath };
+    }
+    this.deleteFile(rawPath);
+
+    // 阶段 3：VLM 分析（friday-manual 单次不重试 + 15s 超时；失败返 insight=null 不抛——gate 侧返 500。
+    //   压缩文件保留以履行 screenshotPath 契约字段，由 cleanupOldScreenshots 按 RETENTION_DAYS 清理）
+    try {
+      const base64Image = fs.readFileSync(compressedPath).toString('base64');
+      const insight = await this.analyzeWithFriday(base64Image, opts.hint, { maxAttempts: 1, timeoutMs: 15_000 });
+      if (insight) {
+        insertScreenshotInsight(insight);
+        this.latestInsight = insight;
+        this.recentInsights.push(insight);
+        if (this.recentInsights.length > INSIGHT_HISTORY_SIZE) this.recentInsights.shift();
+        this.updateConsecutiveCounters(insight);
+        this.emit('insight', insight);
+        console.log(`[ScreenshotService] manual ${insight.primaryActivity}: ${insight.activityDetail}`);
+      }
+      return { insight, screenshotPath: compressedPath };
+    } catch (e) {
+      console.error('[ScreenshotService] manual VLM failed:', e instanceof Error ? e.message : String(e));
+      this.deleteFile(compressedPath);
+      return { insight: null, screenshotPath: compressedPath };
+    }
   }
 
   /** 当 Swift Helper 发来 screenshot_ready 事件时调用 */
@@ -198,7 +263,14 @@ export class ScreenshotService extends EventEmitter {
   }
 
   /** 迁移路径（P1-T1）：截屏 VLM 走 friday C3 /api/inference/vlm-analyze。失败抛错由 analyzeScreenshot catch 吞（与本地 VLM 一致）。 */
-  private async analyzeWithFriday(base64Image: string): Promise<ScreenshotInsight> {
+  private async analyzeWithFriday(
+    base64Image: string,
+    hint?: string,
+    opts?: { maxAttempts?: number; timeoutMs?: number },
+  ): Promise<ScreenshotInsight> {
+    // 重试次数 / 单次超时：定时调度默认 2 次 × 20s；friday-manual 单次 × 15s（用户审批后不再久等）
+    const maxAttempts = opts?.maxAttempts ?? 2;
+    const timeoutMs = opts?.timeoutMs ?? 20_000;
     // URL 优先取环境变量，默认 localhost:8090（内联读取，避免从 ai-service 导入造成循环依赖）
     const url = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
     const recentInsights = this.recentInsights.slice(-5).map((i) => ({
@@ -210,17 +282,18 @@ export class ScreenshotService extends EventEmitter {
     const payload = JSON.stringify({
       image: { mediaType: 'image/jpeg', data: base64Image },
       recentInsights,
+      ...(hint ? { hint } : {}),
     });
 
-    // 单次重试：friday 短暂抖动时给一次机会；同样的 20s 超时，不做指数退避
+    // 重试：friday 短暂抖动时给机会（定时调度默认 2 次；friday-manual 单次不重试）；同样的超时，不做指数退避
     let lastError: unknown = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         const res = await fetch(`${url}/api/inference/vlm-analyze`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: payload,
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) throw new Error(`friday vlm HTTP ${res.status}`);
         const body = (await res.json()) as {

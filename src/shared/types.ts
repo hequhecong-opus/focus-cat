@@ -501,6 +501,96 @@ export interface NotificationRecord {
   display_count: number;
 }
 
+// ===== Friday 监控面板：六大维度快照（主/渲染共享类型） =====
+
+export interface FridaySnapshotHealth {
+  ok: boolean;
+  pid: number | null;
+  portListening: boolean;
+  uptimeSec: number | null;
+  uptimeText: string | null;
+  lastLogAt: number | null;
+  lastLogAgoSec: number | null;
+  error?: string;
+}
+
+export interface FridaySkillItem {
+  name: string;
+  priority: number | null;
+  triggerEvents: string[];
+  cooldownSec: number | null;
+  todayTriggerCount: number;
+}
+
+export interface FridaySnapshotSkill {
+  ok: boolean;
+  count: number;
+  items: FridaySkillItem[];
+  error?: string;
+}
+
+export interface FridaySnapshotNotifyItem {
+  id: number;
+  received_at: number;
+  level: number;
+  title: string | null;
+  bodyPreview: string;
+  channel: string;
+}
+
+export interface FridaySnapshotNotify {
+  ok: boolean;
+  todayTotal: number;
+  byLevel: Record<string, number>;
+  byChannel: Record<string, number>;
+  recent: FridaySnapshotNotifyItem[];
+  error?: string;
+}
+
+export interface FridaySnapshotMemory {
+  ok: boolean;
+  totalMB: number;
+  activityLogTodayLines: number;
+  activityLogTodayFile: string | null;
+  historicalNotesCount: number;
+  contextStoreItems: number;
+  error?: string;
+}
+
+export interface FridaySnapshotPerf {
+  ok: boolean;
+  source: 'metrics-endpoint' | 'log-grep' | 'no-data';
+  samples: number;
+  p50Ms: number | null;
+  p90Ms: number | null;
+  successRate: number | null;
+  note?: string;
+  error?: string;
+}
+
+export interface FridaySnapshotErrorItem {
+  timestamp: string | null;
+  line: string;
+}
+
+export interface FridaySnapshotError {
+  ok: boolean;
+  recentErrorCount: number;
+  windowLines: number;
+  recent: FridaySnapshotErrorItem[];
+  error?: string;
+}
+
+export interface FridayMonitorSnapshot {
+  generatedAt: number;
+  health: FridaySnapshotHealth;
+  skill: FridaySnapshotSkill;
+  notify: FridaySnapshotNotify;
+  memory: FridaySnapshotMemory;
+  perf: FridaySnapshotPerf;
+  errors: FridaySnapshotError;
+}
+
 /**
  * 主题偏好：三档
  * - 'auto'：跟随系统外观（默认）

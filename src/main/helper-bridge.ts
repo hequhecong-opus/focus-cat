@@ -121,9 +121,9 @@ export class HelperBridge extends EventEmitter {
 
   private getHelperPath(): string {
     if (app.isPackaged) {
-      return path.join(process.resourcesPath, 'FocusCatHelper');
+      return path.join(process.resourcesPath, 'AgentDispatcherHelper');
     }
-    return path.join(app.getAppPath(), 'resources', 'FocusCatHelper');
+    return path.join(app.getAppPath(), 'resources', 'AgentDispatcherHelper');
   }
 
   /**
@@ -132,10 +132,10 @@ export class HelperBridge extends EventEmitter {
    */
   private startSimulationMode(): void {
     const simulatedApps = [
-      { name: 'Visual Studio Code', bundleId: 'com.microsoft.VSCode', title: 'main.ts — focus-cat' },
+      { name: 'Visual Studio Code', bundleId: 'com.microsoft.VSCode', title: 'main.ts — agent-dispatcher' },
       { name: 'Google Chrome', bundleId: 'com.google.Chrome', title: 'Stack Overflow - How to...' },
       { name: 'DingTalk', bundleId: 'com.alibaba.DingTalkMac', title: '技术群' },
-      { name: 'Terminal', bundleId: 'com.apple.Terminal', title: 'zsh — focus-cat' },
+      { name: 'Terminal', bundleId: 'com.apple.Terminal', title: 'zsh — agent-dispatcher' },
       { name: 'Finder', bundleId: 'com.apple.finder', title: 'Documents' },
     ];
 
@@ -203,7 +203,7 @@ export class HelperBridge extends EventEmitter {
     // 模拟浏览器 URL 事件（每 15 秒，仅当在 Chrome 时）
     const simulatedUrls = [
       { url: 'https://stackoverflow.com/questions/12345', domain: 'stackoverflow.com' },
-      { url: 'https://github.com/user/focus-cat/pulls', domain: 'github.com' },
+      { url: 'https://github.com/user/agent-dispatcher/pulls', domain: 'github.com' },
       { url: 'https://developer.mozilla.org/en-US/docs/Web', domain: 'developer.mozilla.org' },
       { url: 'https://weibo.com/feed', domain: 'weibo.com' },
     ];

@@ -103,7 +103,7 @@ export class ScreenshotService extends EventEmitter {
     const rawPath = path.join(SCREENSHOT_DIR, `manual_${ts}.png`);
     const compressedPath = path.join(SCREENSHOT_DIR, `compressed_manual_${ts}.jpg`);
 
-    // 阶段 1：screencapture CLI 立即取一帧（focus-cat 已有屏幕录制 TCC 权限，子进程继承）
+    // 阶段 1：screencapture CLI 立即取一帧（agent-dispatcher 已有屏幕录制 TCC 权限，子进程继承）
     try {
       await execFileAsync('screencapture', ['-x', rawPath]);
       if (!fs.existsSync(rawPath)) {

@@ -22,9 +22,9 @@ export function SetupPage({ onComplete }: SetupPageProps) {
     setError('');
 
     try {
-      const isValid = await window.focusCatApi.validateApiKey(apiKey.trim());
+      const isValid = await window.agentDispatcherApi.validateApiKey(apiKey.trim());
       if (isValid) {
-        await window.focusCatApi.saveApiKey(apiKey.trim());
+        await window.agentDispatcherApi.saveApiKey(apiKey.trim());
         setStep('permissions');
       } else {
         setError('API Key 无效，请检查后重试');
@@ -48,7 +48,7 @@ export function SetupPage({ onComplete }: SetupPageProps) {
       {step === 'welcome' && (
         <div className="setup-step">
           <div className="setup-emoji">🐱</div>
-          <h2>欢迎使用专注喵</h2>
+          <h2>欢迎使用agent 任务派发员</h2>
           <p className="setup-desc">
             一款帮你保持专注的桌面工具。自动记录工作节奏，
             在你走神时提醒，在你专注时安静，每天生成工作回顾。
@@ -82,7 +82,7 @@ export function SetupPage({ onComplete }: SetupPageProps) {
           <div className="setup-emoji">🔑</div>
           <h2>配置 AI 能力</h2>
           <p className="setup-desc">
-            专注喵使用通义千问 (Qwen) 分析工作内容并生成日报。
+            agent 任务派发员使用通义千问 (Qwen) 分析工作内容并生成日报。
             请输入你的 API Key。
           </p>
           <div className="input-group">
@@ -103,7 +103,7 @@ export function SetupPage({ onComplete }: SetupPageProps) {
               e.preventDefault();
               // P1 修复：openExternal 是 IPC，可能 reject（如未注册 handler），加 try/catch。
               try {
-                await window.focusCatApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
+                await window.agentDispatcherApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
               } catch (err) {
                 console.error('[Setup] openExternal failed:', err);
               }
@@ -171,7 +171,7 @@ export function SetupPage({ onComplete }: SetupPageProps) {
           <div className="setup-emoji">🎉</div>
           <h2>设置完成！</h2>
           <p className="setup-desc">
-            一切就绪，专注喵已经在后台运行了。
+            一切就绪，agent 任务派发员已经在后台运行了。
             今天结束时，你会收到第一份工作日报。
           </p>
           <div className="done-tips">

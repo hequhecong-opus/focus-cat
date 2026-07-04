@@ -1,7 +1,7 @@
 /**
  * 通知分类规格（Notification Category Spec）
  *
- * 专注喵双模式通知架构的核心路由契约：
+ * agent 任务派发员双模式通知架构的核心路由契约：
  * - normal: 普通通知，走灵动岛下拉放大模式（expandNotchWithAlert）
  * - spirit: 灵宠通知，走 3D 模型飞入模式（triggerSpiritPet，仅 cat.glb / dragon.glb）
  *

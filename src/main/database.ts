@@ -6,9 +6,9 @@ import { ScreenshotInsight, TimelineDistribution, DistributionItem, Notification
 // 重导出 NotificationRecord（main 侧消费方沿用 from './database'）
 export type { NotificationRecord };
 
-const DATA_DIR = path.join(os.homedir(), '.focuscat');
+const DATA_DIR = path.join(os.homedir(), '.agent-dispatcher');
 const LEGACY_DATA_DIR = path.join(os.homedir(), '.flowcoach');
-const DB_PATH = path.join(DATA_DIR, 'focuscat.db');
+const DB_PATH = path.join(DATA_DIR, 'agent-dispatcher.db');
 
 let database: Database.Database | null = null;
 
@@ -27,7 +27,7 @@ export function getDataDir(): string {
   return DATA_DIR;
 }
 
-/** 将旧目录 .flowcoach 迁移到 .focuscat（保留数据，清理废弃文件） */
+/** 将旧目录 .flowcoach 迁移到 .agent-dispatcher（保留数据，清理废弃文件） */
 function migrateFromLegacyDir(): void {
   if (!fs.existsSync(LEGACY_DATA_DIR)) return;
   if (fs.existsSync(DATA_DIR)) {
@@ -45,7 +45,7 @@ function migrateFromLegacyDir(): void {
     if (fs.existsSync(legacyScreenshots)) fs.rmSync(legacyScreenshots, { recursive: true, force: true });
     // 整个目录重命名
     fs.renameSync(LEGACY_DATA_DIR, DATA_DIR);
-    console.log('[Database] Migrated .flowcoach → .focuscat');
+    console.log('[Database] Migrated .flowcoach → .agent-dispatcher');
   } catch (error) {
     console.error('[Database] Migration failed, will create fresh dir:', error);
   }

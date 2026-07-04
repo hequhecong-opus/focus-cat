@@ -12,7 +12,7 @@ import type { FlowEvalContext, FlowEvalResult } from "../src/shared/types";
  *
  * 两类用例：
  * 1. 纯降级函数（无 LLM/网络）：单元测试，确定可运行。
- * 2. friday 不可达 → focus-cat 走降级：集成测试，需真跑 friday + flip FRIDAY_*_MIGRATED，
+ * 2. friday 不可达 → agent-dispatcher 走降级：集成测试，需真跑 friday + flip FRIDAY_*_MIGRATED，
  *    默认 .skip，按 describe 内说明手动启用。
  */
 
@@ -107,16 +107,16 @@ describe("getApiKey env 优先（P1-T3）", () => {
 });
 
 // ──────────────────────────────────────────────────────────────────────────
-// 3. friday 不可达 → focus-cat 走降级（集成测试，需真跑系统）
+// 3. friday 不可达 → agent-dispatcher 走降级（集成测试，需真跑系统）
 //    启用方式：RUN_MIGRATION_TESTS=true bun test
 //    前置：friday server 未启动（或 kill）；flip 对应 FRIDAY_*_MIGRATED=true。
-//    期望：每个 friday 客户端不可达时，focus-cat 走本地降级（陪伴/前端报告不黑屏）。
+//    期望：每个 friday 客户端不可达时，agent-dispatcher 走本地降级（陪伴/前端报告不黑屏）。
 // ──────────────────────────────────────────────────────────────────────────
 
 const RUN_INTEGRATION = process.env.RUN_MIGRATION_TESTS === "true";
 
 describe.skipIf(!RUN_INTEGRATION)(
-  "friday 不可达 → focus-cat 降级（集成，需 RUN_MIGRATION_TESTS=true + 真跑）",
+  "friday 不可达 → agent-dispatcher 降级（集成，需 RUN_MIGRATION_TESTS=true + 真跑）",
   () => {
     test("[心跳] friday down → evaluateLocalFallback（电量≤15%/回来欢迎/连续娱乐规则）", async () => {
       // FRIDAY_HEARTBEAT_MIGRATED=true + friday 未启动

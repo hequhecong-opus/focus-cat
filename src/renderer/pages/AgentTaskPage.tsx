@@ -48,7 +48,7 @@ export function AgentTaskPage() {
   // 快速加载：不走 LLM，先拿到常规数据（任务数/状态/时长）秒级渲染。
   const loadFastSummary = useCallback(async () => {
     try {
-      const summary = await window.focusCatApi.getAgentTaskSummary();
+      const summary = await window.agentDispatcherApi.getAgentTaskSummary();
       if (mountedRef.current) setFastSummary(summary);
     } catch (error) {
       console.error('Failed to load agent task summary:', error);
@@ -66,8 +66,8 @@ export function AgentTaskPage() {
       // P1 修复：用 allSettled 独立处理每个结果，单点 reject 不再丢另一个的有效数据；
       // 结果为 null/undefined 时不覆盖已有缓存值。
       const [aRes, dRes] = await Promise.allSettled([
-        window.focusCatApi.getAgentTaskAnalysis(),
-        window.focusCatApi.getAgentTaskDailyAnalysis(14),
+        window.agentDispatcherApi.getAgentTaskAnalysis(),
+        window.agentDispatcherApi.getAgentTaskDailyAnalysis(14),
       ]);
       if (aRes.status === 'rejected') console.error('Failed to load agent task analysis:', aRes.reason);
       if (dRes.status === 'rejected') console.error('Failed to load agent task daily analysis:', dRes.reason);

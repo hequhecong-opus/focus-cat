@@ -36,7 +36,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const loadThemePreference = async (mounted = true) => {
     try {
-      const pref = await window.focusCatApi.getThemePreference();
+      const pref = await window.agentDispatcherApi.getThemePreference();
       if (mounted && (pref === 'light' || pref === 'dark' || pref === 'auto')) {
         setThemePref(pref);
       }
@@ -50,7 +50,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     const prev = themePref;
     setThemePref(pref);
     try {
-      const res = await window.focusCatApi.setThemePreference(pref);
+      const res = await window.agentDispatcherApi.setThemePreference(pref);
       if (!res?.ok) {
         console.warn('[Settings] setThemePreference returned !ok:', res);
         setThemePref(prev);
@@ -64,9 +64,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const loadPetSettings = async (mounted = true) => {
     try {
-      const cur = await (window.focusCatApi as any).getPetLevel();
+      const cur = await (window.agentDispatcherApi as any).getPetLevel();
       if (mounted && cur && cur.level) setPetLevel(cur.level);
-      const list = await (window.focusCatApi as any).listPetLevels();
+      const list = await (window.agentDispatcherApi as any).listPetLevels();
       if (mounted && Array.isArray(list)) setPetList(list);
     } catch (e) {
       console.error('[Settings] loadPetSettings failed:', e);
@@ -75,7 +75,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const handleSwitchPetLevel = async (lv: 1 | 2 | 3 | 4) => {
     try {
-      await (window.focusCatApi as any).setPetLevel(lv);
+      await (window.agentDispatcherApi as any).setPetLevel(lv);
       setPetLevel(lv);
     } catch (e) {
       console.error('[Settings] setPetLevel failed:', e);
@@ -84,14 +84,14 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const loadSettings = async (mounted = true) => {
     try {
-      const exists = await window.focusCatApi.apiKeyExists();
+      const exists = await window.agentDispatcherApi.apiKeyExists();
       if (mounted) setApiKeyConfigured(!!exists);
     } catch (e) {
       console.error('[Settings] loadSettings failed:', e);
     }
     // SET-04 fix: 拉服务端 advisor 实际状态，避免每次打开默认开。
     try {
-      const advisor = await (window.focusCatApi as any).getAdvisorEnabled?.();
+      const advisor = await (window.agentDispatcherApi as any).getAdvisorEnabled?.();
       if (mounted && typeof advisor === 'boolean') setAdvisorEnabled(advisor);
     } catch { /* IPC 不存在时保持默认 */ }
   };
@@ -106,9 +106,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     setMessage('');
 
     try {
-      const isValid = await window.focusCatApi.validateApiKey(newApiKey.trim());
+      const isValid = await window.agentDispatcherApi.validateApiKey(newApiKey.trim());
       if (isValid) {
-        await window.focusCatApi.saveApiKey(newApiKey.trim());
+        await window.agentDispatcherApi.saveApiKey(newApiKey.trim());
         setMessage('API Key 已保存 ✅');
         setNewApiKey('');
         await loadSettings();
@@ -124,7 +124,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const handleDeleteApiKey = async () => {
     try {
-      await window.focusCatApi.deleteApiKey();
+      await window.agentDispatcherApi.deleteApiKey();
       setApiKeyConfigured(false);
       setMessage('API Key 已删除');
     } catch (e) {
@@ -139,7 +139,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     const newValue = !prev;
     setAdvisorEnabled(newValue);
     try {
-      await window.focusCatApi.setAdvisorEnabled(newValue);
+      await window.agentDispatcherApi.setAdvisorEnabled(newValue);
     } catch (e) {
       console.error('[Settings] setAdvisorEnabled failed:', e);
       setAdvisorEnabled(prev);
@@ -148,7 +148,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const triggerNotchAlert = async (level: 1 | 2 | 3 | 4) => {
     try {
-      await window.focusCatApi.invoke('debug:trigger-notch-alert', { level });
+      await window.agentDispatcherApi.invoke('debug:trigger-notch-alert', { level });
     } catch (e) {
       console.error('[Debug] trigger-notch-alert failed', e);
     }
@@ -156,7 +156,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const triggerNotchBurst = async () => {
     try {
-      await window.focusCatApi.invoke('debug:trigger-notch-burst');
+      await window.agentDispatcherApi.invoke('debug:trigger-notch-burst');
     } catch (e) {
       console.error('[Debug] trigger-notch-burst failed', e);
     }
@@ -164,7 +164,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const triggerSpiritPet = async () => {
     try {
-      await (window.focusCatApi as any).triggerSpiritPet();
+      await (window.agentDispatcherApi as any).triggerSpiritPet();
     } catch (e) {
       console.error('[Debug] trigger-spirit-pet failed', e);
     }
@@ -214,7 +214,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           onClick={async (e) => {
             e.preventDefault();
             try {
-              await window.focusCatApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
+              await window.agentDispatcherApi.openExternal('https://dashscope.console.aliyun.com/apiKey');
             } catch (err) {
               console.error('[Settings] openExternal failed:', err);
             }
@@ -369,7 +369,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </div>
         <div className="setting-item">
           <div className="setting-label">数据存储</div>
-          <div className="setting-value">~/.focuscat/</div>
+          <div className="setting-value">~/.agent-dispatcher/</div>
         </div>
         <ul className="about-privacy">
           {/* SET-06 fix: 改为 <ul> 语义化列表（之前是裸 <p> 堆）。 */}

@@ -179,7 +179,7 @@ export interface FlowStateChange {
   currentState: FlowState;
   timestamp: number;
   triggerReason: string;
-  /** LLM 生成的心流描述，如"focus-cat 项目的 LLM 心流判断功能开发" */
+  /** LLM 生成的心流描述，如"agent-dispatcher 项目的 LLM 心流判断功能开发" */
   flowDescription?: string;
 }
 
@@ -201,7 +201,7 @@ export interface FlowEvalContext {
 export interface FlowEvalResult {
   isInFlow: boolean;
   confidence: 'high' | 'medium' | 'low';
-  /** 心流描述，如"focus-cat 前端开发" */
+  /** 心流描述，如"agent-dispatcher 前端开发" */
   flowDescription: string;
   /** LLM 判断理由 */
   reasoning: string;
@@ -298,7 +298,7 @@ export interface TaskClassification {
 
 /** 时间线分布 - 单个分布项（活动类型/项目/工作模式通用） */
 export interface DistributionItem {
-  /** 桶原始键（如 coding / focus-cat / deep_work） */
+  /** 桶原始键（如 coding / agent-dispatcher / deep_work） */
   key: string;
   /** 中文展示标签 */
   label: string;

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-contextBridge.exposeInMainWorld('focusCatApi', {
+contextBridge.exposeInMainWorld('agentDispatcherApi', {
   // 系统能力
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
 

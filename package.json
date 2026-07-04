@@ -1,12 +1,12 @@
 {
-  "name": "focus-cat",
+  "name": "agent-dispatcher",
   "version": "1.0.0",
-  "description": "专注喵 - Mac 个人效率助手",
+  "description": "agent 任务派发员 - Mac 个人效率助手",
   "main": "dist/main/index.js",
   "scripts": {
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "webpack --config webpack.renderer.config.js",
-    "build:swift": "mkdir -p resources && cd swift-helper && swiftc -O -o ../resources/FocusCatHelper Sources/FocusCatHelper/main.swift Sources/FocusCatHelper/SocketServer.swift Sources/FocusCatHelper/WindowMonitor.swift Sources/FocusCatHelper/KeyboardMonitor.swift Sources/FocusCatHelper/MouseMonitor.swift Sources/FocusCatHelper/SystemMonitor.swift Sources/FocusCatHelper/BrowserMonitor.swift Sources/FocusCatHelper/ClipboardMonitor.swift Sources/FocusCatHelper/ScreenCapturer.swift -framework Cocoa -framework CoreGraphics -framework IOKit -framework CoreAudio -framework ApplicationServices 2>&1",
+    "build:swift": "mkdir -p resources && cd swift-helper && swiftc -O -o ../resources/AgentDispatcherHelper Sources/AgentDispatcherHelper/main.swift Sources/AgentDispatcherHelper/SocketServer.swift Sources/AgentDispatcherHelper/WindowMonitor.swift Sources/AgentDispatcherHelper/KeyboardMonitor.swift Sources/AgentDispatcherHelper/MouseMonitor.swift Sources/AgentDispatcherHelper/SystemMonitor.swift Sources/AgentDispatcherHelper/BrowserMonitor.swift Sources/AgentDispatcherHelper/ClipboardMonitor.swift Sources/AgentDispatcherHelper/ScreenCapturer.swift -framework Cocoa -framework CoreGraphics -framework IOKit -framework CoreAudio -framework ApplicationServices 2>&1",
     "build": "npm run build:main && npm run build:renderer",
     "ensure:friday": "node scripts/ensure-friday.js",
     "start": "npm run build && npm run ensure:friday && electron .",
@@ -21,11 +21,11 @@
     "url": "git@gitlab.alibaba-inc.com:yongchen.qyc/focus-cat.git"
   },
   "keywords": [],
-  "author": "FocusCat",
+  "author": "AgentDispatcher",
   "license": "MIT",
   "build": {
-    "appId": "com.focuscat.app",
-    "productName": "专注喵",
+    "appId": "com.agentdispatcher.app",
+    "productName": "agent 任务派发员",
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
@@ -33,8 +33,8 @@
       ],
       "extraResources": [
         {
-          "from": "resources/FocusCatHelper",
-          "to": "FocusCatHelper"
+          "from": "resources/AgentDispatcherHelper",
+          "to": "AgentDispatcherHelper"
         }
       ]
     },

@@ -11,10 +11,10 @@ function applyTheme(isDark: boolean) {
 // 避免 onThemeChange 重复挂载累积。
 function ThemeBootstrap() {
   useEffect(() => {
-    window.focusCatApi.getTheme().then(applyTheme).catch((e) => {
+    window.agentDispatcherApi.getTheme().then(applyTheme).catch((e) => {
       console.warn('[theme] getTheme failed:', e);
     });
-    const off = window.focusCatApi.onThemeChange((isDark: boolean) => applyTheme(isDark));
+    const off = window.agentDispatcherApi.onThemeChange((isDark: boolean) => applyTheme(isDark));
     return () => { off(); };
   }, []);
   return null;

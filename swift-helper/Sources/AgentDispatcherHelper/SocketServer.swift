@@ -4,7 +4,7 @@ import Foundation
 class SocketClient {
     private var socketPath: String
     private var outputStream: OutputStream?
-    private let queue = DispatchQueue(label: "com.focuscat.socket", qos: .utility)
+    private let queue = DispatchQueue(label: "com.agentdispatcher.socket", qos: .utility)
     private var isConnected = false
     private var retryTimer: DispatchSourceTimer?
 

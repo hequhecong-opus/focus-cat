@@ -28,16 +28,16 @@ export function App() {
 
   // 未读角标：初始拉取 + 监听主进程推送刷新
   useEffect(() => {
-    window.focusCatApi?.getUnreadNotificationCount?.().then(setUnread).catch((e) => {
+    window.agentDispatcherApi?.getUnreadNotificationCount?.().then(setUnread).catch((e) => {
       console.warn('[App] getUnreadNotificationCount failed:', e);
     });
-    const off = window.focusCatApi?.onUnreadUpdated?.((count: number) => setUnread(count));
+    const off = window.agentDispatcherApi?.onUnreadUpdated?.((count: number) => setUnread(count));
     return () => { off?.(); };
   }, []);
 
   useEffect(() => {
     // onNavigate 现返回 unsubscribe，在 effect cleanup 中释放，避免累积 listener。
-    const off = window.focusCatApi.onNavigate((page) => {
+    const off = window.agentDispatcherApi.onNavigate((page) => {
       // Map legacy page names to new structure
       // G-04 fix: agent-tasks deep-link 现在跳到 review 并提示其默认 tab。
       const pageMap: Record<string, Page> = {
@@ -77,7 +77,7 @@ export function App() {
         <div className="sidebar-top-drag" />
         <div className="sidebar-brand">
           <span className="brand-emoji">🐱</span>
-          <span className="brand-name">专注喵</span>
+          <span className="brand-name">agent 任务派发员</span>
         </div>
         <nav className="sidebar-nav">
           {MAIN_NAV.map(item => (

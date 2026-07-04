@@ -84,6 +84,19 @@ const CAT_ICONS: Record<FlowState, string> = {
 };
 
 app.whenReady().then(async () => {
+  // 数据目录迁移：~/.focuscat → ~/.agent-dispatcher（保留旧用户数据 pet-level/screenshot_insights/friday_notifications）
+  try {
+    const homeDir = app.getPath('home');
+    const oldDataDir = path.join(homeDir, '.focuscat');
+    const newDataDir = path.join(homeDir, '.agent-dispatcher');
+    if (fs.existsSync(oldDataDir) && !fs.existsSync(newDataDir)) {
+      fs.renameSync(oldDataDir, newDataDir);
+      console.log('[Migration] Migrated ~/.focuscat → ~/.agent-dispatcher');
+    }
+  } catch (migrationError) {
+    console.error('[Migration] ~/.focuscat → ~/.agent-dispatcher failed:', migrationError);
+  }
+
   // 初始化数据库
   getDatabase();
 
@@ -208,7 +221,7 @@ app.whenReady().then(async () => {
   // 创建 notch 常驻窗口（灵动岛猫咪）
   createNotchWindow();
 
-  // Friday 反向通知通道：让星期五能调用专注喵灵动岛/灵宠通知（localhost 无鉴权）
+  // Friday 反向通知通道：让星期五能调用agent 任务派发员灵动岛/灵宠通知（localhost 无鉴权）
   fridayNotifyServer = createFridayNotifyServer({
     port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
     onNotify: handleFridayNotification,
@@ -398,7 +411,7 @@ function createTray(): void {
 
   tray = new Tray(trayIcon.resize({ width: 18, height: 18 }));
   tray.setTitle(' 😺');
-  tray.setToolTip('专注喵 - 你的效率陪伴猫');
+  tray.setToolTip('agent 任务派发员 - 你的效率陪伴猫');
 
   updateTrayMenu();
 
@@ -430,7 +443,7 @@ function updateTrayIcon(state: FlowState): void {
     distracted: '被打断了',
     recovering: '恢复中...',
   };
-  tray.setToolTip(`专注喵 - ${stateLabels[state]}`);
+  tray.setToolTip(`agent 任务派发员 - ${stateLabels[state]}`);
   updateTrayMenu();
 }
 
@@ -448,7 +461,7 @@ function updateTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: '退出专注喵',
+      label: '退出agent 任务派发员',
       click: () => {
         app.quit();
       },
@@ -486,7 +499,7 @@ function createMainWindow(page: string): void {
     alwaysOnTop: false,
     transparent: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0D0D0F' : '#FFFFFF',
-    title: '专注喵',
+    title: 'agent 任务派发员',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1022,7 +1035,7 @@ html, body {
   color: var(--text-primary);
   letter-spacing: -0.5px;
 }
-.focus-cat-wrap {
+.agent-dispatcher-wrap {
   display: flex;
   align-items: center;
 }
@@ -1382,7 +1395,7 @@ html.theme-light .task-running-chip {
 
   <!-- FOCUS LAYER -->
   <div class="layer-focus">
-    <div class="focus-cat-wrap">
+    <div class="agent-dispatcher-wrap">
       <div class="cat alert" id="catFocus">
         <div class="cat-head">
           <div class="cat-ear left"></div>

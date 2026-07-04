@@ -1,7 +1,7 @@
 /**
- * FridayNotifyServer — 专注喵对星期五开放的通知回调端
+ * FridayNotifyServer — agent 任务派发员对星期五开放的通知回调端
  *
- * 作用：让 friday（星期五）能反向调用专注喵的灵动岛 / 灵宠通知通道。
+ * 作用：让 friday（星期五）能反向调用agent 任务派发员的灵动岛 / 灵宠通知通道。
  * 链路：friday agent 决策 → POST /api/cat-notify → 本 server 构造 CatAlert
  *       → onNotify 回调 → showCatNotification → expandNotchWithAlert / triggerSpiritPet
  *
@@ -9,7 +9,7 @@
  * - 纯 http 模块，不 import index.ts（避免循环依赖与 Electron 副作用）；
  *   由 index.ts 在 app ready 后注入 onNotify 回调。
  * - 仅监听 127.0.0.1（外网不可达）。本地无鉴权——与 friday 的 skipAuthForLocalhost 对齐，
- *   专注喵日常启动无需配置任何环境变量。
+ *   agent 任务派发员日常启动无需配置任何环境变量。
  * - onNotify 为 fire-and-forget：通知是异步渲染，HTTP 立即 200 返回，不阻塞 friday。
  */
 

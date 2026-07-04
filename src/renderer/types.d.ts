@@ -10,7 +10,7 @@ interface FocusSessionState {
   distractionCount: number;
 }
 
-interface FocusCatApi {
+interface AgentDispatcherApi {
   openExternal: (url: string) => Promise<boolean>;
   getApiKey: () => Promise<string | null>;
   saveApiKey: (key: string) => Promise<boolean>;
@@ -68,7 +68,7 @@ interface FocusCatApi {
 
 declare global {
   interface Window {
-    focusCatApi: FocusCatApi;
+    agentDispatcherApi: AgentDispatcherApi;
   }
 }
 

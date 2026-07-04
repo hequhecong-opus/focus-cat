@@ -22,7 +22,7 @@ export function NotificationsPage() {
   }, []);
 
   const refresh = useCallback(async () => {
-    const api = window.focusCatApi;
+    const api = window.agentDispatcherApi;
     if (!api?.listNotifications) return;
     try {
       const [list, count] = await Promise.all([
@@ -46,7 +46,7 @@ export function NotificationsPage() {
 
   // 监听主进程未读刷新推送（新通知到达立即刷新）
   useEffect(() => {
-    const off = window.focusCatApi?.onUnreadUpdated?.((_count: number) => {
+    const off = window.agentDispatcherApi?.onUnreadUpdated?.((_count: number) => {
       refresh();
     });
     return () => { off?.(); };
@@ -54,7 +54,7 @@ export function NotificationsPage() {
 
   const handleMarkRead = async (id: number) => {
     try {
-      await window.focusCatApi?.markNotificationRead?.(id);
+      await window.agentDispatcherApi?.markNotificationRead?.(id);
       refresh();
     } catch (e) {
       console.warn('[NotificationsPage] markRead failed:', e);
@@ -64,7 +64,7 @@ export function NotificationsPage() {
 
   const handleMarkAllRead = async () => {
     try {
-      await window.focusCatApi?.markAllNotificationsRead?.();
+      await window.agentDispatcherApi?.markAllNotificationsRead?.();
       refresh();
     } catch (e) {
       console.warn('[NotificationsPage] markAllRead failed:', e);
@@ -75,7 +75,7 @@ export function NotificationsPage() {
   const handleClear = async () => {
     if (!confirm('清空所有通知历史？此操作不可撤销。')) return;
     try {
-      await window.focusCatApi?.clearNotifications?.(false);
+      await window.agentDispatcherApi?.clearNotifications?.(false);
       refresh();
     } catch (e) {
       console.warn('[NotificationsPage] clear failed:', e);

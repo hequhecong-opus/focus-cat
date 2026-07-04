@@ -1,23 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { FocusPanelPage } from './pages/FocusPanelPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { NotificationsPage } from './pages/NotificationsPage';
-import { FridayMonitorPage } from './pages/FridayMonitorPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles/global.css';
 
-type Page = 'setup' | 'focus' | 'notifications' | 'review' | 'friday' | 'settings';
+type Page = 'setup' | 'notifications' | 'review' | 'settings';
 type ReviewTabHint = 'overview' | 'timeline' | 'heatmap' | 'agent-tasks' | undefined;
 
 // G-02 fix: 侧边栏图标统一为 emoji 系（之前 ◉ ◫ ⚙ 字符 + 🐱 emoji 三种系统并存），
 // 选 emoji 是因为 brand 已经是 🐱，主区跟随保持视觉风格一致。
 const MAIN_NAV: Array<{ id: Page; icon: string; label: string }> = [
-  { id: 'focus', icon: '🎯', label: '当下' },
-  { id: 'notifications', icon: '✉️', label: '消息' },
   { id: 'review', icon: '📊', label: '回顾' },
-  { id: 'friday', icon: '🛰️', label: 'Friday' },
+  { id: 'notifications', icon: '✉️', label: '消息' },
 ];
 
 const BOTTOM_NAV: Array<{ id: Page; icon: string; label: string }> = [
@@ -25,7 +21,7 @@ const BOTTOM_NAV: Array<{ id: Page; icon: string; label: string }> = [
 ];
 
 export function App() {
-  const [currentPage, setCurrentPage] = useState<Page>('focus');
+  const [currentPage, setCurrentPage] = useState<Page>('review');
   const [unread, setUnread] = useState(0);
   // G-04 fix: 从 deep-link / tray menu 传入的 review 子 tab，由 App 状态保留并下传给 ReviewPage。
   const [reviewTabHint, setReviewTabHint] = useState<ReviewTabHint>(undefined);
@@ -45,16 +41,16 @@ export function App() {
       // Map legacy page names to new structure
       // G-04 fix: agent-tasks deep-link 现在跳到 review 并提示其默认 tab。
       const pageMap: Record<string, Page> = {
-        'dashboard': 'focus',
-        'focus': 'focus',
-        'day-planning': 'focus',
+        'dashboard': 'review',
+        'focus': 'review',
+        'day-planning': 'review',
         'review': 'review',
         'agent-tasks': 'review',
         'settings': 'settings',
         'setup': 'setup',
         'notifications': 'notifications',
       };
-      const target = pageMap[page] || 'focus';
+      const target = pageMap[page] || 'review';
       setCurrentPage(target);
       if (page === 'agent-tasks') {
         setReviewTabHint('agent-tasks');
@@ -69,7 +65,7 @@ export function App() {
     return (
       <div className="setup-container">
         <ErrorBoundary>
-          <SetupPage onComplete={() => setCurrentPage('focus')} />
+          <SetupPage onComplete={() => setCurrentPage('review')} />
         </ErrorBoundary>
       </div>
     );
@@ -114,11 +110,9 @@ export function App() {
       <main className="main-content">
         <div className="main-top-drag" />
         <ErrorBoundary>
-          {currentPage === 'focus' && <FocusPanelPage />}
           {currentPage === 'notifications' && <NotificationsPage />}
           {currentPage === 'review' && <ReviewPage initialTab={reviewTabHint} />}
-          {currentPage === 'friday' && <FridayMonitorPage />}
-          {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('focus')} />}
+          {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('review')} />}
         </ErrorBoundary>
       </main>
     </div>

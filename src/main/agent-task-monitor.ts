@@ -7,7 +7,11 @@ import {
   DailyTaskSummary, DailyTaskContribution, DailyTaskAnalysis,
   DAILY_SATURATION_MINUTES,
 } from '../shared/types';
-import { classifyAgentTasks } from './ai-service';
+// ai-service 已剥离（编排器降级），classifyAgentTasks 内联 stub：
+// 保留 getClassifications 的缓存/in-flight 去重逻辑不变，仅 LLM 归类降级为同步返回"未分类"。
+async function classifyAgentTasks(summaries: string[]): Promise<TaskClassification[]> {
+  return summaries.map(s => ({ taskSummary: s, projectName: '未分类', projectEmoji: '📦' }));
+}
 
 /** 任务卡死阈值（毫秒）：最后一次活动（checkpoint/文件修改）超过此时间才视为 stuck */
 const STUCK_INACTIVITY_THRESHOLD_MS = 2 * 60 * 60 * 1000;

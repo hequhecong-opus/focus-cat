@@ -1,12 +1,11 @@
 import { app, BrowserWindow, Tray, Menu, nativeImage, screen, globalShortcut, ipcMain, nativeTheme, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { Collector } from './collector';
-import { ReportScheduler } from './report-scheduler';
-import { FridayBridge } from './friday-bridge';
+import { AgentTaskMonitor } from './agent-task-monitor';
+import { ScreenshotService } from './screenshot-service';
+import { HelperBridge } from './helper-bridge';
 import { createFridayNotifyServer } from './friday-notify-server';
-import { registerIpcHandlers, stopFocusSession } from './ipc-handlers';
-import { getApiKey } from './ai-service';
+import { registerIpcHandlers } from './ipc-handlers';
 import { getDatabase, closeDatabase, insertFridayNotification, listFridayNotifications, getUnreadNotificationCount, markNotificationsRead, clearNotifications, NotificationRecord } from './database';
 import type { NotifyRequestContext, NotifyHandleResult } from './friday-notify-server';
 import { CatAlert, FlowState } from '../shared/types';
@@ -34,8 +33,9 @@ let notchWindow: BrowserWindow | null = null;
 let notchExpandTimer: ReturnType<typeof setTimeout> | null = null;
 let notchAlertQueue: CatAlert[] = [];
 let agentTasksRefreshTimer: ReturnType<typeof setInterval> | null = null;
-let collector: Collector | null = null;
-let reportScheduler: ReportScheduler | null = null;
+let taskMonitor: AgentTaskMonitor | null = null;
+let screenshotService: ScreenshotService | null = null;
+let helperBridge: HelperBridge | null = null;
 let currentPage: string = 'dashboard';
 let fridayNotifyServer: ReturnType<typeof createFridayNotifyServer> | null = null;
 let isQuitting = false;
@@ -98,27 +98,18 @@ app.whenReady().then(async () => {
   currentPetLevel = loadPetLevel();
   console.log(`[PetLevel] loaded: Lv${currentPetLevel} (${getPetSpec(currentPetLevel).displayName})`);
 
-  // 初始化 FridayBridge
-  const fridayServerUrl = 'http://localhost:8090';
-  const fridayEnabled = process.env.FRIDAY_BRIDGE_ENABLED !== 'false';
+  // 初始化独立服务（从 collector 编排器剥离，各自独立 new）
+  helperBridge = new HelperBridge();
+  taskMonitor = new AgentTaskMonitor();
+  screenshotService = new ScreenshotService();
 
-  let fridayBridge: FridayBridge | undefined;
-  if (fridayEnabled) {
-    fridayBridge = new FridayBridge({
-      serverUrl: fridayServerUrl,
-      enabled: fridayEnabled,
-    });
-    console.log('[FridayBridge] Initialized');
-  } else {
-    console.log('[FridayBridge] Disabled');
-  }
-
-  // 初始化采集器
-  collector = new Collector(fridayBridge);
-  reportScheduler = new ReportScheduler();
+  // Wire Swift Helper screenshot_ready → ScreenshotService
+  helperBridge.on('screenshot_ready', (payload: { timestamp: number; filePath: string; error?: string }) => {
+    screenshotService?.onScreenshotReady(payload);
+  });
 
   // 注册 IPC
-  registerIpcHandlers(collector, reportScheduler);
+  registerIpcHandlers(taskMonitor, screenshotService);
 
   // Debug IPC：在设置页可一键触发灵动岛桌面灵宠通知（仅 dev 包注册，避免生产可触发）
   if (!app.isPackaged) {
@@ -210,8 +201,9 @@ app.whenReady().then(async () => {
   // 创建系统托盘
   createTray();
 
-  // 启动采集
-  await collector.start();
+  // 启动 HelperBridge + ScreenshotService（独立启动，不经 collector 编排）
+  await helperBridge.start();
+  screenshotService.start();
 
   // 创建 notch 常驻窗口（灵动岛猫咪）
   createNotchWindow();
@@ -222,7 +214,7 @@ app.whenReady().then(async () => {
     onNotify: handleFridayNotification,
     onError: (err) => console.error('[FridayNotifyServer] listen/runtime error:', err.message),
     // Friday 主动补屏 gate（v2）：granted 后用此 screenshotService 立即截屏 + VLM
-    screenshotService: collector!.getScreenshotService(),
+    screenshotService: screenshotService!,
     // Gate 2 人工审批：modal 对话框，强制 default-deny（defaultId/cancelId=1=拒绝）
     // 20s 超时由 friday-notify-server 的 Promise.race 兜底为 timeout（→ 408）
     requestApproval: async (reason: string, hint?: string) => {
@@ -238,34 +230,6 @@ app.whenReady().then(async () => {
       return result.response === 0 ? 'granted' : 'denied';
     },
   });
-
-  // 设置猫咪提示处理
-  collector.setAlertHandler((alert) => {
-    showCatNotification(alert);
-    updateTrayIcon(collector!.getFlowMachine().getState());
-  });
-
-  // 监听心流状态变化更新图标
-  collector.getFlowMachine().on('stateChange', (change: { currentState: FlowState }) => {
-    updateTrayIcon(change.currentState);
-  });
-
-  // 注入 AgentTask 监控器到日报调度器
-  reportScheduler.setTaskMonitor(collector.getTaskMonitor());
-
-  // 注入 ReportScheduler 到 Collector（转发 idle 信号）
-  collector.setReportScheduler(reportScheduler);
-
-  // 启动日报调度
-  reportScheduler.start((date) => {
-    showNotification('日报已更新 📊', `${date} 的工作日报已更新喵~`);
-  });
-
-  // 检查是否需要引导设置
-  const apiKey = await getApiKey();
-  if (!apiKey) {
-    createMainWindow('setup');
-  }
 
   // 全局快捷键已暂时禁用（与系统/其他应用快捷键冲突）
   // globalShortcut.register('CommandOrControl+Shift+F', () => {
@@ -322,7 +286,7 @@ app.whenReady().then(async () => {
   // ===== 主题跟随系统：监听 nativeTheme 变化 =====
   setupThemeFollowing();
 }).catch((err) => {
-  // whenReady 链路任一 await 抛错（collector.start/getApiKey 等）→ 记录并退出，避免 unhandled rejection 崩进程
+  // whenReady 链路任一 await 抛错（helperBridge.start 等）→ 记录并退出，避免 unhandled rejection 崩进程
   console.error('[App] whenReady failed:', err);
   app.quit();
 });
@@ -471,52 +435,21 @@ function updateTrayIcon(state: FlowState): void {
 }
 
 function updateTrayMenu(): void {
-  if (!tray || !collector) return;
-
-  const flowState = collector.getFlowMachine().getState();
-  const stateLabels: Record<FlowState, string> = {
-    idle: '😺 空闲中',
-    warming_up: '😼 正在热身',
-    in_flow: '😸 心流中',
-    distracted: '🙀 被打断了',
-    recovering: '😿 恢复中',
-  };
+  if (!tray) return;
 
   const contextMenu = Menu.buildFromTemplate([
-    { label: `状态：${stateLabels[flowState]}`, enabled: false },
-    { type: 'separator' },
     {
-      label: '📊 查看日报',
+      label: '📊 查看回顾',
       click: () => createMainWindow('dashboard'),
     },
     {
       label: '⚙️ 设置',
       click: () => createMainWindow('settings'),
     },
-    {
-      label: '📝 立即生成日报',
-      click: async () => {
-        if (reportScheduler) {
-          await reportScheduler.generateTodayReport();
-          showNotification('日报生成完成', '点击查看今日工作日报喵~');
-        }
-      },
-    },
-    { type: 'separator' },
-    {
-      label: '🔇 让猫咪安静',
-      type: 'checkbox',
-      checked: false,
-      click: (menuItem) => {
-        collector?.getAdvisor().setEnabled(!menuItem.checked);
-      },
-    },
     { type: 'separator' },
     {
       label: '退出专注喵',
       click: () => {
-        // 只触发 app.quit，所有资源清理统一在 before-quit 做，避免双清 race
-        // （collector.stop 若异步被 sync 丢弃，先 closeDatabase 会丢待写入事件）
         app.quit();
       },
     },
@@ -2033,10 +1966,9 @@ app.on('before-quit', () => {
   // 关闭 Friday 反向通知 HTTP server，避免 quit 后通知回调重开 DB
   try { fridayNotifyServer?.close(); } catch (e) { console.error('[before-quit] fridayNotifyServer close failed:', e); }
   fridayNotifyServer = null;
-  // 采集器/调度器/DB 清理（托盘退出只调 app.quit，统一在此做）
-  collector?.stop();
-  reportScheduler?.stop();
-  stopFocusSession();
+  // 独立服务/DB 清理（托盘退出只调 app.quit，统一在此做）
+  helperBridge?.stop();
+  screenshotService?.stop();
   closeDatabase();
   if (notchWindow && !notchWindow.isDestroyed()) {
     notchWindow.destroy();

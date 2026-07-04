@@ -79,13 +79,6 @@ contextBridge.exposeInMainWorld('agentDispatcherApi', {
   setThemePreference: (preference: 'light' | 'dark' | 'auto') =>
     ipcRenderer.invoke('theme:setPreference', { preference }),
 
-  // Focus Session tick 监听
-  onSessionTick: (callback: (state: any) => void) => {
-    const handler = (_event: any, state: any) => callback(state);
-    ipcRenderer.on('focus-session:tick', handler);
-    return () => { ipcRenderer.removeListener('focus-session:tick', handler); };
-  },
-
   // ===== 灵宠等级（Pet Level）=====
   getPetLevel: () => ipcRenderer.invoke('pet:get-level'),
   setPetLevel: (level: 1 | 2 | 3 | 4) => ipcRenderer.invoke('pet:set-level', { level }),
@@ -107,7 +100,4 @@ contextBridge.exposeInMainWorld('agentDispatcherApi', {
     ipcRenderer.on('notifications:unread-updated', handler);
     return () => { ipcRenderer.removeListener('notifications:unread-updated', handler); };
   },
-
-  // ===== Friday 监控面板：六大维度快照 =====
-  getFridayMonitorSnapshot: () => ipcRenderer.invoke('friday-monitor:snapshot'),
 });

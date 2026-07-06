@@ -15,6 +15,45 @@ const execFileAsync = promisify(execFile);
 const SCREENSHOT_DIR = path.join(os.homedir(), 'cat_screenshot');
 const RETENTION_DAYS = 2;
 
+// ── DashScope VLM 直调配置 ──
+
+const DASHSCOPE_API_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions';
+const DASHSCOPE_MODEL = 'qwen-vl-max-latest';
+
+/** VLM system prompt（精确复制自 friday inference handler） */
+const VLM_SYSTEM_PROMPT = `你是一个屏幕内容理解伙伴。看到截图后，请像一个细致、好奇、有共情的观察者那样自由描述你看到的一切，并结合用户近期的工作上下文做合理推理。不必拘谨，写得像观察日记或采访速记都可以。
+
+背景：用户使用 AI Coding 工具（Aone Copilot Agent、Qoder、Qoder Work）进行开发，IDE 已通过插件升级为 AI Coding 工具。用户在 IDE 中的活动通常是与 AI Agent 协作（审查代码、编写 prompt、验证结果），属于深度工作。用户作息：默认工作到 20:00；12:00-14:00 午休，18:00-19:00 晚餐。
+
+输出要求：严格按 JSON schema 输出结构化结果（primaryActivity 枚举、contentDrilldown 按场景填、narrative 200-600 字自由叙事、highlights 自由短语）。
+隐私边界：沟通协作分析仅基于结构化字段（chatContext.topic 等），禁止揣测消息正文内容。`;
+
+/** 输出 JSON schema 描述（引导 VLM 输出与 ScreenshotInsight 兼容的结构） */
+const VLM_OUTPUT_SCHEMA = `请严格按以下 JSON schema 输出（不要输出多余文字，只输出 JSON）：
+{
+  "primaryActivity": "coding" | "ai_collab" | "reading_docs" | "browsing" | "chatting" | "meeting" | "designing" | "debugging" | "idle" | "entertainment" | "unknown",
+  "activityDetail": "string（一句话描述当前正在做什么）",
+  "projectName": "string | null（项目名称，无法判断时为 null）",
+  "contentCategory": "deep_work" | "shallow_work" | "communication" | "entertainment" | "unknown",
+  "browserContent": "string | null（浏览器内容摘要，非浏览器场景为 null）",
+  "hasErrors": boolean,
+  "errorContext": "string | null（错误上下文，无错误时为 null）",
+  "isProductive": boolean,
+  "engagementLevel": "high" | "medium" | "low",
+  "multitaskingLevel": "single" | "dual" | "heavy",
+  "contentDrilldown": {
+    "codingContext?": { "fileName": "string", "language": "string", "taskDescription": "string" },
+    "aiCollabContext?": { "tool": "string", "taskDescription": "string" },
+    "chatContext?": { "chatTarget": "string", "topic": "string", "chatPlatform?": "string", "chatType?": "string", "mentionedMe?": boolean, "unreadHint?": "string", "latestMessageDigest?": "string", "extra?": "string" },
+    "browsingContext?": { "pageTitle": "string", "contentSummary": "string", "isWorkRelated": boolean },
+    "meetingContext?": { "meetingTitle": "string", "participants": "string" },
+    "docsContext?": { "docTitle": "string", "contentSummary": "string" },
+    "debugContext?": { "errorType": "string", "errorSummary": "string" }
+  } | null,
+  "narrative": "string（200-600字自由叙事）",
+  "highlights": ["string（关键信息短语）"]
+}`;
+
 /**
  * 截屏理解服务
  * Swift Helper 负责截屏（CGWindowListCreateImage），通过 Socket 发送 screenshot_ready 事件
@@ -90,10 +129,10 @@ export class ScreenshotService extends EventEmitter {
   }
 
   /**
-   * 立即截屏 + VLM 分析（friday 人工审批通过后调用）。
+   * 立即截屏 + VLM 分析（人工审批通过后调用）。
    *
    * 与 30s 定时调度独立：用 `screencapture` CLI 立即取一帧（不走 Swift Helper 定时通道），
-   * sharp 压缩后复用 analyzeWithFriday 走 friday :8090 /api/inference/vlm-analyze。
+   * sharp 压缩后直调 DashScope VLM API 分析。
    * 不入定时调度队列、中间文件用完即删；成功时同样更新 latestInsight / recentInsights / emit('insight')。
    * 返回 { insight, screenshotPath }；VLM 失败时 insight=null（gate 侧据此返 500）。
    */
@@ -127,11 +166,11 @@ export class ScreenshotService extends EventEmitter {
     }
     this.deleteFile(rawPath);
 
-    // 阶段 3：VLM 分析（friday-manual 单次不重试 + 15s 超时；失败返 insight=null 不抛——gate 侧返 500。
+    // 阶段 3：VLM 分析（manual 单次不重试 + 15s 超时；失败返 insight=null 不抛——gate 侧返 500。
     //   压缩文件保留以履行 screenshotPath 契约字段，由 cleanupOldScreenshots 按 RETENTION_DAYS 清理）
     try {
       const base64Image = fs.readFileSync(compressedPath).toString('base64');
-      const insight = await this.analyzeWithFriday(base64Image, opts.hint, { maxAttempts: 1, timeoutMs: 15_000 });
+      const insight = await this.analyzeWithDashScope(base64Image, opts.hint, { maxAttempts: 1, timeoutMs: 15_000 });
       if (insight) {
         insertScreenshotInsight(insight);
         this.latestInsight = insight;
@@ -221,15 +260,14 @@ export class ScreenshotService extends EventEmitter {
         return;
       }
 
-      // 截屏 VLM 走 friday C3 /api/inference/vlm-analyze（老的 DashScope 直连已下线）。
-      console.log(`[ScreenshotService] Analyzing (friday): ${compressedPath} ts=${timestamp} inFlight=${this.inFlightCount}`);
+      console.log(`[ScreenshotService] Analyzing (DashScope): ${compressedPath} ts=${timestamp} inFlight=${this.inFlightCount}`);
 
       let insight: ScreenshotInsight | null = null;
       try {
         const imageBuffer = fs.readFileSync(compressedPath);
         const base64Image = imageBuffer.toString('base64');
 
-        insight = await this.analyzeWithFriday(base64Image);
+        insight = await this.analyzeWithDashScope(base64Image);
       } catch (error) {
         console.error('[ScreenshotService] VLM error:', error);
       }
@@ -262,52 +300,109 @@ export class ScreenshotService extends EventEmitter {
     }
   }
 
-  /** 迁移路径（P1-T1）：截屏 VLM 走 friday C3 /api/inference/vlm-analyze。失败抛错由 analyzeScreenshot catch 吞（与本地 VLM 一致）。 */
-  private async analyzeWithFriday(
+  /** 直调 DashScope VLM API 分析截屏内容。失败抛错由 analyzeScreenshot catch 吞。 */
+  private async analyzeWithDashScope(
     base64Image: string,
     hint?: string,
     opts?: { maxAttempts?: number; timeoutMs?: number },
   ): Promise<ScreenshotInsight> {
-    // 重试次数 / 单次超时：定时调度默认 2 次 × 20s；friday-manual 单次 × 15s（用户审批后不再久等）
+    // 重试次数 / 单次超时：定时调度默认 2 次 × 20s；manual 单次 × 15s（用户审批后不再久等）
     const maxAttempts = opts?.maxAttempts ?? 2;
     const timeoutMs = opts?.timeoutMs ?? 20_000;
-    // URL 优先取环境变量，默认 localhost:8090（内联读取，避免从 ai-service 导入造成循环依赖）
-    const url = process.env.FRIDAY_INFERENCE_URL || 'http://localhost:8090';
-    const recentInsights = this.recentInsights.slice(-5).map((i) => ({
+
+    const apiKey = process.env.DASHSCOPE_API_KEY;
+    if (!apiKey) {
+      throw new Error('DASHSCOPE_API_KEY not configured');
+    }
+
+    // 构造上下文 prompt（最近 5 条 insight 摘要）
+    const recentContext = this.recentInsights.slice(-5).map((i) => ({
       time: new Date(i.timestamp).toLocaleTimeString('zh-CN', { hour12: false }),
       activity: i.primaryActivity,
       detail: i.activityDetail,
       project: i.projectName,
     }));
-    const payload = JSON.stringify({
-      image: { mediaType: 'image/jpeg', data: base64Image },
-      recentInsights,
-      ...(hint ? { hint } : {}),
+
+    let contextPrompt = '';
+    if (recentContext.length > 0) {
+      contextPrompt += `\n\n近期工作上下文（最近 ${recentContext.length} 次截屏分析）：\n${JSON.stringify(recentContext, null, 2)}`;
+    }
+    if (hint) {
+      contextPrompt += `\n\n额外提示：${hint}`;
+    }
+
+    const userTextPrompt = VLM_SYSTEM_PROMPT + contextPrompt + '\n\n' + VLM_OUTPUT_SCHEMA;
+
+    const requestBody = JSON.stringify({
+      model: DASHSCOPE_MODEL,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64Image}` } },
+          { type: 'text', text: userTextPrompt },
+        ],
+      }],
+      max_tokens: 1500,
+      temperature: 0.5,
+      response_format: { type: 'json_object' },
     });
 
-    // 重试：friday 短暂抖动时给机会（定时调度默认 2 次；friday-manual 单次不重试）；同样的超时，不做指数退避
+    // 重试：DashScope 短暂抖动时给机会（定时调度默认 2 次；manual 单次不重试）；同样的超时，不做指数退避
     let lastError: unknown = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        const res = await fetch(`${url}/api/inference/vlm-analyze`, {
+        const res = await fetch(DASHSCOPE_API_URL, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: payload,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`,
+          },
+          body: requestBody,
           signal: AbortSignal.timeout(timeoutMs),
         });
-        if (!res.ok) throw new Error(`friday vlm HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`DashScope VLM HTTP ${res.status}`);
+
         const body = (await res.json()) as {
-          ok: boolean;
-          insight?: ScreenshotInsight;
-          error?: string;
+          choices?: Array<{ message?: { content?: string } }>;
+          error?: { message?: string };
         };
-        if (!body.ok || !body.insight) throw new Error(`friday vlm failed: ${body.error ?? 'unknown'}`);
-        return { ...body.insight!, timestamp: Date.now() };
+
+        if (body.error) {
+          throw new Error(`DashScope VLM error: ${body.error.message ?? 'unknown'}`);
+        }
+
+        const content = body.choices?.[0]?.message?.content;
+        if (!content) throw new Error('DashScope VLM returned empty content');
+
+        // 解析 JSON 响应为 ScreenshotInsight
+        const parsed = JSON.parse(content) as Partial<ScreenshotInsight>;
+
+        // 验证必要字段存在并构造完整 ScreenshotInsight
+        if (!parsed.primaryActivity || !parsed.activityDetail || !parsed.contentCategory) {
+          throw new Error('DashScope VLM response missing required fields');
+        }
+
+        return {
+          timestamp: Date.now(),
+          primaryActivity: parsed.primaryActivity,
+          activityDetail: parsed.activityDetail,
+          projectName: parsed.projectName ?? null,
+          contentCategory: parsed.contentCategory,
+          browserContent: parsed.browserContent ?? null,
+          hasErrors: parsed.hasErrors ?? false,
+          errorContext: parsed.errorContext ?? null,
+          isProductive: parsed.isProductive ?? true,
+          engagementLevel: parsed.engagementLevel ?? 'medium',
+          multitaskingLevel: parsed.multitaskingLevel ?? 'single',
+          contentDrilldown: parsed.contentDrilldown ?? null,
+          narrative: parsed.narrative ?? null,
+          highlights: parsed.highlights ?? [],
+        };
       } catch (e) {
         lastError = e;
       }
     }
-    throw lastError instanceof Error ? lastError : new Error('friday vlm failed after retry');
+    throw lastError instanceof Error ? lastError : new Error('DashScope VLM failed after retry');
   }
 
   private updateConsecutiveCounters(insight: ScreenshotInsight): void {

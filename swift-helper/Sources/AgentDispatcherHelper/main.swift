@@ -2,8 +2,8 @@ import Foundation
 import Cocoa
 
 /// agent 任务派发员 Swift Helper
-/// 负责系统级数据采集，通过 Unix Domain Socket 向 Node.js 主进程推送事件流
-/// 采集内容：窗口焦点、App 切换、键盘节奏（仅频率，不记录内容）
+/// 通过 Unix Domain Socket 向 Node.js 主进程推送截屏事件
+/// 采集内容：定时截屏（ScreenCapturer）—— 活动监听器已迁 friday，本 helper 只保留截屏
 
 guard CommandLine.arguments.count > 1 else {
     print("Usage: AgentDispatcherHelper <socket_path>")
@@ -17,22 +17,8 @@ print("[AgentDispatcherHelper] Starting with socket: \(socketPath)")
 let socketClient = SocketClient(socketPath: socketPath)
 socketClient.connect()
 
-// 初始化所有监控器
-let windowMonitor = WindowMonitor(socketClient: socketClient)
-let keyboardMonitor = KeyboardMonitor(socketClient: socketClient)
-let mouseMonitor = MouseMonitor(socketClient: socketClient)
-let systemMonitor = SystemMonitor(socketClient: socketClient)
-let browserMonitor = BrowserMonitor(socketClient: socketClient)
-let clipboardMonitor = ClipboardMonitor(socketClient: socketClient)
+// 初始化截屏器（活动监听器已迁 friday，只留 ScreenCapturer）
 let screenCapturer = ScreenCapturer(socketClient: socketClient)
-
-// 启动所有监控
-windowMonitor.start()
-keyboardMonitor.start()
-mouseMonitor.start()
-systemMonitor.start()
-browserMonitor.start()
-clipboardMonitor.start()
 
 // 定时截屏（每 30 秒）
 let screenshotTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
@@ -42,16 +28,10 @@ screenshotTimer.setEventHandler {
 }
 screenshotTimer.resume()
 
-print("[AgentDispatcherHelper] All monitors started (window, keyboard, mouse, system, browser, clipboard, screenshot)")
+print("[AgentDispatcherHelper] Screenshot monitor started (activity monitors migrated to friday)")
 
 // 注册退出信号处理
 func shutdownAll() {
-    windowMonitor.stop()
-    keyboardMonitor.stop()
-    mouseMonitor.stop()
-    systemMonitor.stop()
-    browserMonitor.stop()
-    clipboardMonitor.stop()
     socketClient.disconnect()
 }
 

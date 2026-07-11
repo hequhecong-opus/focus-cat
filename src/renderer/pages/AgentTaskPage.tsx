@@ -41,6 +41,7 @@ export function AgentTaskPage() {
   const [cachedAt, setCachedAt] = useState<number | null>(cache?.cachedAt ?? null);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [filterProject, setFilterProject] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [view, setView] = useState<ViewMode>('list');
   // mounted 守卫：防止卸载后异步回调再 setState 触发 React 警告/内存泄漏。
   const mountedRef = useRef(true);
@@ -148,12 +149,21 @@ export function AgentTaskPage() {
   const { overallStats, projectGroups, taskDetails } = displayAnalysis;
   const tasks = displayAnalysis.summary.tasks;
 
-  const filteredTasks = filterProject
+  const projectFilteredTasks = filterProject
     ? tasks.filter(task => {
         const detail = taskDetails.find(d => d.taskId === task.taskId);
         return detail?.projectName === filterProject;
       })
     : tasks;
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredTasks = q
+    ? projectFilteredTasks.filter(task =>
+        task.summary.toLowerCase().includes(q) ||
+        task.taskId.toLowerCase().includes(q) ||
+        (task.agent || '').toLowerCase().includes(q),
+      )
+    : projectFilteredTasks;
 
   return (
     <div>
@@ -192,6 +202,18 @@ export function AgentTaskPage() {
 
       {view === 'list' && (
         <>
+          <div className="at-search-bar">
+            <input
+              type="text"
+              className="at-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索任务概要 / ID / agent"
+            />
+            {q && (
+              <span className="at-search-count">{filteredTasks.length} 个匹配</span>
+            )}
+          </div>
           <OverviewStats stats={overallStats} />
           <ProjectDistribution
             groups={projectGroups}
@@ -726,26 +748,37 @@ function TaskList({
           </div>
         </div>
 
-        {isExpanded && detail?.lastCheckpoint && (
+        {isExpanded && (
           <div className="at-task-detail">
-            <div className="at-checkpoint">
-              <div className="at-checkpoint-label">最后 Checkpoint</div>
-              <div className="at-checkpoint-time">{detail.lastCheckpoint.timestamp}</div>
-              <div className="at-checkpoint-desc">{detail.lastCheckpoint.description}</div>
-              {detail.lastCheckpoint.nextAction && (
-                <div className="at-checkpoint-next">
-                  <strong>Next:</strong> {detail.lastCheckpoint.nextAction}
-                </div>
+            <div className="at-task-detail-meta">
+              <span className="at-task-detail-item">Agent: {task.agent || '未知'}</span>
+              <span className="at-task-detail-item">优先级: {task.priority || '—'}</span>
+              {task.retryCount > 0 && (
+                <span className="at-task-detail-item at-task-detail-retry">重试 {task.retryCount} 次</span>
+              )}
+              {detail && detail.durationMinutes > 0 && (
+                <span className="at-task-detail-item">耗时 {formatDuration(detail.durationMinutes)}</span>
+              )}
+              {task.outputLink && task.outputLink.trim() && (
+                <span className="at-task-detail-item at-task-detail-output">产出: {task.outputLink}</span>
               )}
             </div>
-          </div>
-        )}
-
-        {isExpanded && (!detail?.lastCheckpoint) && (
-          <div className="at-task-detail">
-            <div className="at-checkpoint">
-              <div className="at-checkpoint-desc" style={{ color: '#aaa' }}>暂无 checkpoint 记录</div>
-            </div>
+            {detail?.lastCheckpoint ? (
+              <div className="at-checkpoint">
+                <div className="at-checkpoint-label">最后 Checkpoint</div>
+                <div className="at-checkpoint-time">{detail.lastCheckpoint.timestamp}</div>
+                <div className="at-checkpoint-desc">{detail.lastCheckpoint.description}</div>
+                {detail.lastCheckpoint.nextAction && (
+                  <div className="at-checkpoint-next">
+                    <strong>Next:</strong> {detail.lastCheckpoint.nextAction}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="at-checkpoint">
+                <div className="at-checkpoint-desc" style={{ color: '#aaa' }}>暂无 checkpoint 记录</div>
+              </div>
+            )}
           </div>
         )}
       </div>

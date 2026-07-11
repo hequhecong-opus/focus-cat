@@ -4,11 +4,9 @@ import fs from 'fs';
 import { AgentTaskMonitor } from './agent-task-monitor';
 import { ScreenshotService } from './screenshot-service';
 import { HelperBridge } from './helper-bridge';
-import { createFridayNotifyServer } from './friday-notify-server';
 import { registerIpcHandlers } from './ipc-handlers';
-import { getDatabase, closeDatabase, insertFridayNotification, listFridayNotifications, getUnreadNotificationCount, markNotificationsRead, clearNotifications, NotificationRecord } from './database';
-import type { NotifyRequestContext, NotifyHandleResult } from './friday-notify-server';
-import { CatAlert, FlowState } from '../shared/types';
+import { getDatabase, closeDatabase } from './database';
+import { CatAlert, FlowState, AgentTaskAnomaly } from '../shared/types';
 import { PetLevel, PetSpec, getPetSpec, isValidPetLevel, DEFAULT_PET_LEVEL } from '../shared/pet-spec';
 import { getSpiritPetSpec } from '../shared/spirit-pet-spec';
 import { classifyCatAlert, NotificationCategory } from '../shared/notification-spec';
@@ -33,11 +31,11 @@ let notchWindow: BrowserWindow | null = null;
 let notchExpandTimer: ReturnType<typeof setTimeout> | null = null;
 let notchAlertQueue: CatAlert[] = [];
 let agentTasksRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let taskPatrolTimer: ReturnType<typeof setInterval> | null = null;
 let taskMonitor: AgentTaskMonitor | null = null;
 let screenshotService: ScreenshotService | null = null;
 let helperBridge: HelperBridge | null = null;
 let currentPage: string = 'dashboard';
-let fridayNotifyServer: ReturnType<typeof createFridayNotifyServer> | null = null;
 let isQuitting = false;
 let setPetLevelRecreateTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -124,6 +122,10 @@ app.whenReady().then(async () => {
   // 注册 IPC
   registerIpcHandlers(taskMonitor, screenshotService);
 
+  // 任务异常告警：巡检发现卡住/失败/待决策 → 灵动岛/灵宠主动提醒
+  taskMonitor.setAnomalyHandler(alertTaskAnomaly);
+  startTaskPatrol();
+
   // Debug IPC：在设置页可一键触发灵动岛桌面灵宠通知（仅 dev 包注册，避免生产可触发）
   if (!app.isPackaged) {
     ipcMain.handle('debug:trigger-notch-alert', (_e, payload?: { level?: number; emoji?: string; message?: string }) => {
@@ -193,24 +195,6 @@ app.whenReady().then(async () => {
     return { ok: true, level: currentPetLevel, spiritName: getSpiritPetSpec(currentPetLevel).spiritName };
   });
 
-  // ========== Friday 通知历史 / 未读 IPC ==========
-  ipcMain.handle('notifications:list', (_e, opts?: { limit?: number; offset?: number; onlyUnread?: boolean }) => {
-    return listFridayNotifications(opts ?? {});
-  });
-  ipcMain.handle('notifications:unread-count', () => {
-    return getUnreadNotificationCount();
-  });
-  ipcMain.handle('notifications:mark-read', (_e, payload?: { id?: number; all?: boolean }) => {
-    const updated = markNotificationsRead(payload ?? {});
-    if (updated > 0) notifyRendererUnreadUpdated();
-    return { updated };
-  });
-  ipcMain.handle('notifications:clear', (_e, payload?: { onlyRead?: boolean }) => {
-    const deleted = clearNotifications(payload ?? {});
-    notifyRendererUnreadUpdated();
-    return { deleted };
-  });
-
   // 创建系统托盘
   createTray();
 
@@ -220,29 +204,6 @@ app.whenReady().then(async () => {
 
   // 创建 notch 常驻窗口（灵动岛猫咪）
   createNotchWindow();
-
-  // Friday 反向通知通道：让星期五能调用agent 任务派发员灵动岛/灵宠通知（localhost 无鉴权）
-  fridayNotifyServer = createFridayNotifyServer({
-    port: parseInt(process.env.FRIDAY_CAT_NOTIFY_PORT || '8091', 10),
-    onNotify: handleFridayNotification,
-    onError: (err) => console.error('[FridayNotifyServer] listen/runtime error:', err.message),
-    // Friday 主动补屏 gate（v2）：granted 后用此 screenshotService 立即截屏 + VLM
-    screenshotService: screenshotService!,
-    // Gate 2 人工审批：modal 对话框，强制 default-deny（defaultId/cancelId=1=拒绝）
-    // 20s 超时由 friday-notify-server 的 Promise.race 兜底为 timeout（→ 408）
-    requestApproval: async (reason: string, hint?: string) => {
-      const result = await dialog.showMessageBox({
-        type: 'question',
-        title: 'Friday 申请截屏',
-        message: reason,
-        detail: hint || 'friday 希望立即截屏以补充上下文（你随时可以拒绝）',
-        buttons: ['允许', '拒绝'],
-        defaultId: 1,
-        cancelId: 1,
-      });
-      return result.response === 0 ? 'granted' : 'denied';
-    },
-  });
 
   // 全局快捷键已暂时禁用（与系统/其他应用快捷键冲突）
   // globalShortcut.register('CommandOrControl+Shift+F', () => {
@@ -533,51 +494,29 @@ function createMainWindow(page: string): void {
 }
 
 // ============================================
-// Friday 通知：持久化 + 实时显示（叠加非替换）
-// 设计见 artifacts/design.md §4
+// 任务异常告警：AgentTaskMonitor 巡检发现卡住/失败/待决策
+// 时，复用灵动岛下拉 / 灵宠飞入呈现层主动提醒。
 // ============================================
 
 /**
- * 处理 friday 下发的通知：先落库（SQLite），再走原实时显示流。
- * 顺序：持久化在前（同步快、WAL），显示在后（异步动画）。
- * - insert 失败（如库损坏）catch 吞错，继续显示——持久化失败不降级实时显示。
- * - 落库返回 { id, stored } 透传给 server 写入响应体（friday 可判重）。
+ * 把 agent 任务异常映射为 CatAlert，并通过既有呈现层（灵动岛/灵宠）显示。
+ * 由 AgentTaskMonitor.setAnomalyHandler 在 patrol 命中异常时回调。
  */
-function handleFridayNotification(
-  alert: CatAlert,
-  ctx: NotifyRequestContext,
-): NotifyHandleResult {
-  // 退出期间不再触库/显示，避免 closeDatabase 后被通知重开 DB
-  if (isQuitting) return {};
-  let result: NotifyHandleResult = {};
-  try {
-    result = insertFridayNotification(alert, {
-      source: 'friday',
-      ext_id: ctx.ext_id ?? null,
-      title: ctx.title ?? null,
-      ttl_ms: ctx.ttl_ms ?? null,
-    });
-    if (result.stored) {
-      // 仅真正新增时推未读角标刷新（去重命中不重复推）
-      notifyRendererUnreadUpdated();
-    }
-  } catch (e) {
-    console.warn('[FridayNotify] persist failed (display continues):', e instanceof Error ? e.message : String(e));
-  }
-
-  // 实时显示流零改动（灵动岛下拉 / 灵宠飞入）
-  showCatNotification(alert);
-  return result;
-}
-
-/** 向主窗口渲染进程推送未读角标刷新（无需轮询） */
-function notifyRendererUnreadUpdated(): void {
-  try {
-    const count = getUnreadNotificationCount();
-    mainWindow?.webContents?.send('notifications:unread-updated', count);
-  } catch {
-    // mainWindow 未就绪 / 已销毁时静默忽略
-  }
+function alertTaskAnomaly(anomaly: AgentTaskAnomaly): void {
+  if (isQuitting) return;
+  const presets: Record<AgentTaskAnomaly['type'], { level: 1 | 2 | 3 | 4; emoji: string; label: string }> = {
+    stuck: { level: 3, emoji: '🐢', label: '任务卡住' },
+    failed: { level: 4, emoji: '🙀', label: '任务失败' },
+    waiting_decision: { level: 3, emoji: '❓', label: '任务待决策' },
+  };
+  const preset = presets[anomaly.type];
+  const message = `${preset.label}：${anomaly.summary}${anomaly.detail ? ` — ${anomaly.detail}` : ''}`;
+  showCatNotification({
+    level: preset.level,
+    emoji: preset.emoji,
+    message,
+    timestamp: Date.now(),
+  });
 }
 
 function showCatNotification(alert: CatAlert): void {
@@ -642,6 +581,17 @@ function startAgentTasksRefreshTimer(): void {
   agentTasksRefreshTimer = setInterval(() => {
     if (isQuitting) return;
     pushAgentTasksToNotch();
+  }, 60 * 1000);
+}
+
+/** 启动任务巡检定时器（60s 一次）：检测卡住/失败/待决策异常并触发告警。单例。 */
+function startTaskPatrol(): void {
+  if (taskPatrolTimer) return;
+  // 立即巡检一次，再进入定时循环
+  try { taskMonitor?.patrol(); } catch (e) { console.warn('[TaskPatrol] initial patrol failed:', e); }
+  taskPatrolTimer = setInterval(() => {
+    if (isQuitting) return;
+    try { taskMonitor?.patrol(); } catch (e) { console.warn('[TaskPatrol] patrol failed:', e); }
   }, 60 * 1000);
 }
 
@@ -1968,17 +1918,15 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
-  // 置退出标志：handleFridayNotification / 各 timer 回调见此直接 return，避免 quit 后触库/重建窗口
+  // 置退出标志：各 timer 回调（巡检/告警）见此直接 return，避免 quit 后重建窗口
   isQuitting = true;
   globalShortcut.unregisterAll();
   // 清理所有未完成定时器
   if (notchExpandTimer) { clearTimeout(notchExpandTimer); notchExpandTimer = null; }
   if (setPetLevelRecreateTimer) { clearTimeout(setPetLevelRecreateTimer); setPetLevelRecreateTimer = null; }
   if (agentTasksRefreshTimer) { clearInterval(agentTasksRefreshTimer); agentTasksRefreshTimer = null; }
+  if (taskPatrolTimer) { clearInterval(taskPatrolTimer); taskPatrolTimer = null; }
   notchAlertQueue.length = 0;
-  // 关闭 Friday 反向通知 HTTP server，避免 quit 后通知回调重开 DB
-  try { fridayNotifyServer?.close(); } catch (e) { console.error('[before-quit] fridayNotifyServer close failed:', e); }
-  fridayNotifyServer = null;
   // 独立服务/DB 清理（托盘退出只调 app.quit，统一在此做）
   helperBridge?.stop();
   screenshotService?.stop();
